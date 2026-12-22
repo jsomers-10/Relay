@@ -30,7 +30,7 @@ Open **Home → Recordings** to play, stop, export or delete a recording. **Save
 
 Relay checks the latest stable GitHub release on launch. To check manually, open **Settings → General → Check for Updates**. Choose **Install and Restart** to replace the current copy and reopen Relay. Playback closes during restart. Finish recordings, downloads and playlist refreshes first.
 
-Updates use the GitHub CLI sign-in on your Mac for private access to jsomers-10/Relay. Install GitHub CLI in the standard Homebrew location and run `gh auth login` if needed. Run Relay from a writable folder. The updater verifies the signed archive before extraction and checks the app version, bundle ID and macOS code signature before replacement.
+Starting with Relay 2.4.3, updates work without a GitHub account or GitHub CLI. If an older copy asks you to sign in, download the latest macOS ZIP from [GitHub Releases](https://github.com/jsomers-10/Relay/releases/latest) and replace the old app once. Run Relay from a writable folder. The updater verifies the signed archive before extraction and checks the app version, bundle ID and macOS code signature before replacement.
 
 ## Settings
 

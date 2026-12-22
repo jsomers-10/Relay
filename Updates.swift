@@ -26,7 +26,6 @@ enum RelayRelease {
         return numbers
     }
 
-    // gh handles private-repository credentials outside Relay and its web view.
     private static func run(_ executable: String, _ arguments: [String], limit: Int = 0) throws -> Data {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: executable)
@@ -34,10 +33,6 @@ enum RelayRelease {
         task.currentDirectoryURL = URL(fileURLWithPath: "/")
         task.standardInput = FileHandle.nullDevice
         task.standardError = FileHandle.nullDevice
-        var environment = ProcessInfo.processInfo.environment
-        environment["GH_PROMPT_DISABLED"] = "1"
-        environment["GH_NO_UPDATE_NOTIFIER"] = "1"
-        task.environment = environment
         let pipe = Pipe()
         task.standardOutput = pipe
         try task.run()
@@ -56,18 +51,20 @@ enum RelayRelease {
         }
         task.waitUntilExit()
         guard task.terminationStatus == 0 else {
-            throw Failure("Could not complete the update check. Verify your connection and GitHub CLI access to jsomers-10/Relay.")
+            throw Failure("Could not complete the update. Check your connection and try again later.")
         }
         return data
     }
 
     static func api(_ path: String, limit: Int, binary: Bool = false) throws -> Data {
-        guard let gh = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"].first(where: FileManager.default.isExecutableFile) else {
-            throw Failure("Install GitHub CLI and sign in with gh auth login to access private updates.")
-        }
-        var args = ["api", "--hostname", "github.com", repository + path]
-        if binary { args += ["-H", "Accept: application/octet-stream"] }
-        return try run(gh, args, limit: limit)
+        // Ignore local curl settings and only follow HTTPS redirects for release assets.
+        let accept = binary ? "application/octet-stream" : "application/vnd.github+json"
+        return try run("/usr/bin/curl", [
+            "-q", "--silent", "--fail", "--location", "--proto", "=https",
+            "--connect-timeout", "15", "--max-time", "85",
+            "--header", "Accept: " + accept, "--user-agent", "Relay-macOS",
+            "https://api.github.com/" + repository + path
+        ], limit: limit)
     }
 
     static func latest(after current: String) throws -> Release? {
