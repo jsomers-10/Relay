@@ -9,6 +9,19 @@ private struct VLC {
     let instance: Handle
     let location: @convention(c) (Handle, UnsafePointer<CChar>) -> Handle?
     let option: @convention(c) (Handle, UnsafePointer<CChar>) -> Void
+    let currentMedia: @convention(c) (Handle) -> Handle?
+    let readStats: @convention(c) (Handle, UnsafeMutableRawPointer) -> Int32
+
+    func counters(_ player: Handle) -> (video: Int32, audio: Int32)? {
+        guard let media = currentMedia(player) else { return nil }
+        defer { releaseMedia(media) }
+        // libvlc_media_stats_t in VLC 3 consists of 15 four-byte fields.
+        // Use decoded pictures, not display refreshes of the last picture.
+        var fields = [Int32](repeating: 0, count: 15)
+        guard fields.withUnsafeMutableBytes({ readStats(media, $0.baseAddress!) }) != 0 else { return nil }
+        return (fields[6], fields[7])
+    }
+
     let create: @convention(c) (Handle) -> Handle?
     let releaseMedia, release, stop, pause: @convention(c) (Handle) -> Void
     let attach: @convention(c) (Handle, UnsafeMutableRawPointer) -> Void
@@ -29,6 +42,8 @@ private struct VLC {
         do {
             location = try load("media_new_location")
             option = try load("media_add_option")
+            currentMedia = try load("media_player_get_media")
+            readStats = try load("media_get_stats")
             create = try load("media_player_new_from_media")
             releaseMedia = try load("media_release")
             release = try load("media_player_release")
@@ -423,6 +438,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         completed.finish()
         guard var next = upcoming.popFirst(), let link = URL(string:next.url) else { return }
         if next.seriesPoster == nil { next.seriesPoster = completed.item.seriesPoster }
+        lastPicture = nil
         switchingEpisode = true
         status.stringValue = "Loading next episode…"
         seek.isEnabled = false
@@ -460,10 +476,38 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         seek.doubleValue = target * 1000
         scrub()
     }
+    private var lastPicture: (video: Int32, audio: Int32, position: Int64, since: Double)?
+
+    // Some episode containers keep audio packets going well after the last
+    // video frame. VLC's video clock freezes there. Only advance if audio
+    // continues decoding while both the clock and picture count stay fixed.
+    private func reachedVideoEnd(_ vlc: VLC, _ player: Handle) -> Bool {
+        let duration = vlc.length(player)
+        let position = vlc.time(player)
+        let remaining = duration - position
+        guard duration > 0, remaining > 0, remaining <= min(120_000, duration / 10),
+              let counts = vlc.counters(player), counts.video > 0 else {
+            lastPicture = nil
+            return false
+        }
+        guard let last = lastPicture, counts.video == last.video, position == last.position,
+              counts.audio > last.audio else {
+            lastPicture = (counts.video, counts.audio, position, CACurrentMediaTime())
+            return false
+        }
+        lastPicture?.audio = counts.audio
+        return CACurrentMediaTime() - last.since >= 3
+    }
+
     func checkpoint(closing:Bool=false) {
         guard let ticket else{return}
         if let p=player,let v=VLC.shared {
             let state=v.state(p)
+            if state != 3 { lastPicture = nil }
+            if !closing, state == 3, !upcoming.isEmpty, reachedVideoEnd(v,p) {
+                playbackEnded()
+                return
+            }
             if state == 6 && playing {
                 if !closing { playbackEnded() }
                 else { ticket.finish() }
@@ -679,6 +723,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             }
             return
         }
+        lastPicture = nil
         ticket?.manualSeek()
         let seconds = seek.doubleValue / 1000
         pendingSeek = (seconds, CACurrentMediaTime() + 2)
