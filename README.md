@@ -1,0 +1,120 @@
+# Relay 2.3.1 for Mac
+
+Open Relay.app and choose **Add playlist**. Enter a name and a link or browse for a local file. Leave the guide override blank to use automatic detection. You can supply your own XMLTV or XMLTV.gz link or file instead. The optional Public TV.m3u sample contains three free broadcaster links. To use it, choose Browse beside the M3U field, select the file, and leave the XMLTV field blank.
+
+## Home and playback
+
+Relay opens on **Home**. Use **Live TV**, **Movies** or **TV shows** to browse the selected playlist. Click the Relay logo or name to return Home. Drag an empty part of the header to move the window. Hover over the window controls for their symbols and tooltips. The green button opens Relay in its own full-screen macOS Space with the native title bar hidden. Press Escape or click the green button again to return to the previous window size. In full screen, the window controls fade in when you move the pointer over the header or the macOS menu bar. When you leave both areas, the controls fade out and the logo and navigation slide left to the content margin. Search and playlist controls stay in place. Relay respects Reduce Motion.
+
+- During a movie or episode, press **Left Arrow** to rewind 10 seconds or **Right Arrow** to skip ahead 10 seconds. These shortcuts also work while paused.
+- When an episode ends, Relay plays the next available episode from the beginning in the same window. At the end of a season, it continues with the first available episode of the next season. Closing the player stops autoplay.
+- **Continue watching** shows unfinished movies and one card per series across your playlists. Each show displays the season and episode you watched most recently. Open the series to resume any other unfinished episode. Additional titles appear in rows below. Click a title to resume or the circular arrow to start over. Relay saves progress locally about every five seconds and when the player closes. Resume requires a stream that supports seeking. A completed title leaves Continue watching.
+- **Recent channels** keeps up to 24 channels. Select a channel to tune into its current live stream. A saved position applies to movies and episodes only.
+- Open a title or an episode for its description. For compatible HTTPS providers Relay can look up missing descriptions on demand. Some sources have no plot information.
+
+## Time-shifting live TV
+
+In **Settings → General → Live TV time-shifting**, choose **Off** for direct playback or a buffer of 5, 15, 30, 60, 90 or 120 minutes. The default is two hours. Relay remembers your choice and applies it when you next open a channel. With time-shifting enabled, FFmpeg builds a temporary buffer. Allow a few seconds for the initial buffer. Pause and resume with the play button or Space. Drag the timeline or use the 15-second rewind and forward buttons (Left and Right Arrow). Click **Live** to resume near the live broadcast. The delay indicator shows how far behind live you are. Changing channels or closing the player clears the buffer. FFmpeg must be installed and sufficient temporary disk space must be available. If the buffer cannot start, Relay falls back to direct playback.
+
+## Recording live TV
+
+Select a program in **Live TV** and choose **Record** in the guide or program details. A red dot marks scheduled programs in Guide and List. For a program already on air, Relay starts immediately and records the remainder. Relay uses the listed times saved when you schedule. If the broadcaster changes the airtime, cancel and reschedule.
+
+Review or cancel upcoming programs in **Home → Recordings**. The red close button or Command-W closes the window and leaves Relay running in the background. Scheduled recordings start and stop with all windows closed. Click Relay in the Dock to reopen it. Keep your Mac awake. Command-Q quits Relay and stops recording. Reopening Relay during a scheduled program starts a new recording of the remaining time. Overlapping recordings each need a stream connection. Deleting the playlist cancels its upcoming recordings.
+
+Move your pointer over a live channel’s video. Click the red record circle to start and the red square to stop. Closing the player, switching streams or quitting also ends recording. Keep your Mac awake, allow disk space and use a source you have permission to record. With time-shifting enabled, Relay starts at the position you are watching and saves a continuous clip for the elapsed time until Stop. Later playback seeks do not change the recording. Saving a long clip can take time after Stop. Recording requires FFmpeg. Direct playback and scheduled recordings use a separate connection, so timing can vary with the provider’s startup delay.
+
+Open **Home → Recordings** to play, stop, export or delete a recording. **Save as MP4** exports a copy to **Downloads/Relay**. Use the Downloads arrow to reveal the saved file. Recordings remain in Relay until deleted, even if you delete their playlist. Deleting a recording leaves its exported copies untouched.
+
+## Settings
+
+- **General → Accent color** changes the header logo, running Dock icon and interface accents. Pick a swatch, choose a custom color or enter a six-digit hex value. Reset restores the original blue. The dark background stays fixed. Relay lightens very dark accents for legible text.
+- **Playlists** lists each source, entry count and available refresh dates. Select **Edit**, **Source**, **Update playlist** or **Reload EPG** on the relevant row. Confirming **Delete** removes that playlist's local index, guide, favorites and playback history. Original files and recordings stay on disk.
+
+## Browsing
+
+Choose **Settings → General → Live TV layout** to switch between Guide and List. Relay remembers the last choice on this Mac.
+
+Press **⌘F** to search the current section and group. Press Escape in the field to clear it. In a library dropdown, type the start of a name or use the arrow keys and Return. Escape closes the dropdown.
+
+## Captions
+
+Move the pointer over the video and click the caption bubble. Relay starts with captions off and disables VLC’s subtitle layer. Captions permanently printed into the picture remain visible.
+
+- **Auto captions** uses the spoken language you choose. On macOS 26 or later Relay transcribes its own playback audio on the Mac. It may need audio capture permission and a one-time speech model download. Keep player audio enabled. When you skip ahead or back, Relay clears the previous scene and restarts recognition at the new position. The next words appear after playback resumes. Recognition can lag and make mistakes, especially with background music. It does not translate speech.
+- **Open SRT or WebVTT** displays a local subtitle file timed to the player, including after seeking. Select **Off** to stop captions. The overlay is for playback only.
+
+## Favorites and downloads
+
+- Use the star on the live channel panel, a movie or show poster, or an episode’s details. Choose **Favorites** in the channel or group dropdown of the same section. Favorites are saved separately for each playlist. Star an entire show to see all seasons in Favorites, or star individual episodes to see only those episodes under the show. Removing the show star leaves any separately saved episodes in place.
+- **All groups** lists one movie per title and year and one show per title, ignoring capitalization. The shelf hides group names. Episodes with the same season and episode number appear once. Where multiple streams share the same title and year, the first matching entry represents them. Use a specific group to choose another version.
+- Open a movie or episode and select **Download MP4**. The download arrow in the top bar shows this session’s transfers. Cancel a running transfer, reveal a saved MP4 in Finder, or open **Downloads/Relay** to see files from earlier sessions. Identical filenames get numbered copies. Keep Relay open until the transfer finishes.
+- **Settings → General → Movie and episode downloads** defaults to **Playback speed**. Relay uses FFmpeg to read one remote title at roughly its running time, then creates the MP4 locally with stereo AAC. Keep Relay open through conversion. Progress shows media time and a percentage when duration is available. Network buffering, seeks and HLS segments can cause bursts. Providers may still identify downloads. If a file needs seeking on a server that cannot seek, choose **Fast** and retry.
+- In **Fast** mode, for direct files, Relay shows bytes received and transfer speed. When the server reports a total size, Relay can also show progress and estimated time remaining. Large files can use two simultaneous requests when the server supports byte ranges. Relay checks each range and can fall back to a single transfer.
+- In **Fast** mode Relay keeps compatible MP4 files intact, including surround sound, after checking video and audio playback in macOS. Sources without an audio track fail this check. Conversions require FFmpeg from Homebrew, /usr/local/bin or the installed ClipGrab app. Converted files use H.264 when video conversion is needed and 48 kHz stereo AAC audio. Conversion omits embedded subtitles and chapter metadata. Allow space for both files and grant Downloads folder access if prompted. Use content you have permission to save. Protected streams and sources that block downloads may fail.
+- Player controls start hidden. Move the pointer over the video to show them. The playback bar and window controls fade in together, then begin fading out after three seconds without movement. Moving the pointer during a fade brings them back. Reduce Motion skips the fades. They stay available while the captions menu is open. Space still pauses and resumes VLC.
+
+## Automatic guides and TV show posters
+
+Relay uses your manual guide override first, followed by any guide links in the playlist header. For compatible HTTPS Xtream playlists with a get.php address, it automatically requests the provider guide if neither is set. This works with existing playlists on launch, scheduled refreshes and **Reload EPG**. Leave **Guide override** blank to use the built-in guide. Listings depend on the provider and the available channel IDs. When possible the guide starts on a channel with a current program.
+
+On compatible HTTPS playlists, opening **TV shows** retrieves the provider’s series catalog from the same server. Relay matches posters by title and uses available year information for disambiguation. The show shelf and season selector use the same poster. Episode details keep their own images. An unresolved provider match displays the show’s initials when there is no explicit series artwork. The poster index is cached locally. Regular M3U playlists can supply a series-poster or series-cover field.
+
+## Adding streams and large playlists
+
+- **Playlist or HLS manifest** accepts M3U, M3U8, gzip-compressed playlists and VLC XSPF files. A standalone HLS manifest becomes one playable entry. Relay passes the manifest to the player so it can select video quality and load segments.
+- **Direct stream (VLC or HLS)** opens a stream address without downloading it as a playlist. Use this for continuous HTTP feeds, HLS URLs, VLC links such as `vlc://https://example.org/live.m3u8`, RTSP, RTP, UDP, RTMP and SRT. Availability depends on the installed playback engine, codecs and network. HTTP user agent, referrer and VLC network and live caching options are supported. Arbitrary VLC command-line options are ignored.
+- New playlist imports and updates build a SQLite index on disk. Existing saved playlists remain readable. Choose **Update playlist** to index an older playlist. Search covers the selected section and group. In Live TV, scroll through channels in Guide or List, or drag the scrollbar to jump ahead. Relay loads nearby channels automatically and stops at the last match. Movies and TV shows retain page controls with up to 64 titles per page. Select a series to see its seasons.
+- Relay sets no fixed playlist file size or entry-count limit. Keep space for the original file and index, plus a second copy during updates. A 127 MiB test playlist used about 614 MiB for the index. Disk space, memory, server timeouts and unusually large individual records, XMLTV guides or series can still limit imports. Relay keeps the previous index if an update fails.
+
+## Watching
+
+- Choose a playlist in the top bar. Use the plus button for another playlist. Use **Settings → Playlists** to edit names and links or delete the saved copy. **Update playlist** downloads both the playlist and its guide. **Reload EPG** downloads only listings.
+- **Live TV** shows a continuous 168-hour schedule starting at the most recent half hour. At 4:43 PM it runs from 4:30 PM through 4:30 PM seven days later. Scroll across midnight, use the arrows or jump to a date with the menu. **Now** returns to the current time. Select a program to see its description. **Watch live** plays the current stream even when you select a future listing. Double-click a channel to play directly.
+- **List** shows the selected channel’s schedule for the same rolling week, grouped by date. Times use the Mac’s local time zone. Listings depend on matching channel IDs or names and provider coverage. When available, Relay caches an extra day to keep the window filled between refreshes. The last day can be partial. Missing end times use the next start or a 30-minute estimate.
+- **Settings** offers launch refresh or intervals of 2 through 24 hours. Interval checks run while Relay is open and on launch if overdue. The default is launch refresh. A manual reload is always available.
+- **TV shows** groups episodes by series tags or recognizable names such as S04E02. Choose a season, then an episode. Movie and series detection uses tags, titles, groups, stream paths and extensions. Providers with unusual labels can be misclassified.
+- **Details** and **Playlist information** show artwork, descriptions, fields and source lines. **Source** displays the full imported M3U text, including unrecognized tags. Only accessible web images or embedded image data render as artwork. Source text may contain credentials. Saved playlists, history (including stream addresses), recordings and guide data are local, unencrypted files in ~/Library/Application Support/RelayIPTV. Use trusted feeds.
+- Playback uses the installed Apple silicon VLC 3 in /Applications, with AVKit as a fallback for compatible streams. Space pauses or resumes VLC. Protected streams and provider-specific sign-in systems are unsupported.
+
+## Build and verification
+
+The included app was compiled on Apple silicon for the current Mac and signed locally. It is not notarized for distribution. Run `bash build.sh "$PWD/Relay.app"` in the extracted source directory with the Swift compiler and macOS SDK installed. Run parser tests with `swiftc Parser.swift ParserTests.swift -o ParserTests && ./ParserTests`.
+
+Local tests covered M3U import by file and HTTP, gzip XMLTV, date parsing and matching, both guide views, season selection, movies, full playlist text, manual updates, cached launch, startup refresh, interval selection and a failed link change. A local MOV played through VLC. Long-running timer behavior and AVKit fallback playback were not tested end to end.
+
+## Version 1.5
+
+A full-length movie matched the server’s byte count. All 288 progress samples advanced. Native playback checks found distinct video frames and non-silent audio at 11 positions. FFmpeg decoded both tracks from start to finish without errors. A separate controlled transfer verified the progress display and Finder reveal action.
+
+## Version 1.4.1
+
+Download progress uses the received byte count and displays a percentage when the expected size is available. A real episode exposed a 5.1 AAC track that macOS did not recognize. The updated converter produces stereo audio and rejected the previous output in a regression test. The repaired episode passed native audio decoding and video frame checks.
+
+## Version 1.4 verification
+
+In a temporary test library, duplicate films, mixed-case show names and repeated episodes collapsed into single listings. Channel, movie, show and episode favorites survived a restart. Test MKV and AVI videos saved as H.264 and AAC MP4s, with numbered copies on repeat. A localhost HLS sample also converted. The VLC controls appeared on a mouse movement and disappeared after five seconds. The download tests used generated material and a temporary folder, without downloading subscription content.
+
+## Version 1.2 verification
+
+A generated 300,002-entry M3U imported in the app. Checks covered search, filtering, the last channel on page 4,688, Season 4 of a series, source paging, reopening the index and recovery from a missing file. A two-entry VLC XSPF playlist imported. ARD-alpha played with displayed video and audio buffers from a standalone HLS master manifest and a VLC-wrapped URL in muted test windows. The public sample still populated both guide views. Other protocols were not individually playback-tested.
+
+## Public feed verification in version 1.1
+
+The [IPTV-org Germany playlist](https://iptv-org.github.io/iptv/countries/de.m3u) was paired with [EPGShare Germany](https://epgshare01.online/epgshare01/epg_ripper_DE1.xml.gz) using the XMLTV override. The playlist header referenced a US guide during testing. Of 282 entries, 61 matched the German guide after the matching fixes, up from 13. An entry with listings is not a guarantee that its stream works. The sample uses three entries from that playlist, with the German guide embedded instead.
+
+| Public channel | Video frames displayed at the last playback check in the first run | Logo width in both views | Programs in the guide |
+| --- | ---: | ---: | ---: |
+| Das Erste | 191 | 960 px | 117 |
+| ARD-alpha | 175 | 960 px | 177 |
+| tagesschau24 | 425 | 512 px | 114 |
+
+VLC also reported audio buffers played on all three channels during muted tests. Guide and List titles and start/end times agreed on all dates. EPGShare had about four calendar days of coverage. A separate test with [XMLTV France](https://xmltvfr.fr/xmltv/xmltv.xml.gz) returned 215 Das Erste programs across the seven-day window including partial days. The two sources reported different current programs on Das Erste. Relay displays the selected feed’s information. Availability, regional restrictions and scheduling accuracy depend on the broadcaster and guide provider.
+
+The new matching pass prefers exact IDs and names, then handles quality suffixes and unambiguous punctuation variations. Artwork falls back to the channel image if a program image fails. Live streams with rewind buffers now show live status instead of a movie runtime.
+
+## Design notes
+
+The desktop player uses a dark graphite background, a cool blue time line and fixed channel labels. A visual review led to left-aligned program text that stays visible as blocks scroll, quieter times, consistent row spacing and a shorter first-run prompt. Artwork comes from the playlist and guide. No image prompts were used.
+
+The time marker draws on [Hulu’s Live Guide](https://techcrunch.com/2019/08/28/hulu-debuts-an-expanded-live-tv-guide-on-web-apple-tv-and-roku/). The channel filters and single-channel schedule draw on the [Xfinity X1 guide](https://www.xfinity.com/support/articles/x1-guide-index). See inspection.md for the TiviMate evidence and limitations.

@@ -1,0 +1,32 @@
+# Only release files belong at the project root. This workspace also contains
+# local QA projects, provider data, playback samples and build products.
+/*
+!/.gitignore
+!/*.swift
+!/build.sh
+!/Info.plist
+!/index.html
+!/README.md
+!/inspection.md
+!/Relay.icns
+!/Public TV.m3u
+/check.swift
+
+# Local settings, credentials and private media
+.env
+.env.*
+*.env
+*.pem
+*.key
+*.p12
+*.pfx
+*.mobileprovision
+*credentials*
+*secret*
+*.sqlite*
+*.history
+*.mp4
+*.mkv
+*.m3u8
+*.app/
+.DS_Store
