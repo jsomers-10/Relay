@@ -1,4 +1,4 @@
-# Relay 2.4.0 for Mac
+# Relay
 
 Open Relay.app and choose **Add playlist**. Enter a name and a link or browse for a local file. Leave the guide override blank to use automatic detection. You can supply your own XMLTV or XMLTV.gz link or file instead. The optional Public TV.m3u sample contains three free broadcaster links. To use it, choose Browse beside the M3U field, select the file, and leave the XMLTV field blank.
 
