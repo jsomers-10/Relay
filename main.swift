@@ -387,6 +387,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
     var window:NSWindow!
     var web:WKWebView!
     var sources=[Source]()
+    let updater = RelayUpdater()
     var jobs=[MovieDownload]()
     private var counts=[String:Int]()
     func sendHistory(){
@@ -472,6 +473,13 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
     var current:String {get {defaults.string(forKey:"active") ?? ""} set {defaults.set(newValue,forKey:"active")}}
     var hours:Int {get {defaults.integer(forKey:"hours")} set {defaults.set(newValue,forKey:"hours")}}
     func applicationDidFinishLaunching(_ notification:Notification){
+        updater.changed = { [weak self] in self?.emit("updateState", $0) }
+        updater.canRestart = { [weak self] in
+            guard let self else { return false }
+            return self.busy.isEmpty && !self.jobs.contains(where: { $0.running }) &&
+                !Recordings.shared.items.contains(where: { $0["active"] as? Bool == true }) &&
+                !self.schedule.rows.contains(where: { ($0["start"] as? Double ?? 0) <= Date().addingTimeInterval(60).timeIntervalSince1970 * 1000 })
+        }
         WatchHistory.shared.changed={ [weak self] in self?.sendHistory() }
         schedule.source = { [weak self] id in self?.sources.first { $0.id == id } }
         schedule.changed = { [weak self] in self?.sendRecordings() }
@@ -526,6 +534,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard let window else { return true }
+        if !window.isVisible { updater.check(automatic:true) }
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         sendRecordings()
@@ -704,7 +713,10 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
         case "playRecording","exportRecording","stopRecording","deleteRecording":
             Recordings.shared.handle(op,a["recording"] ?? "",export:beginDownload)
         case "recordings":sendRecordings()
+        case "checkUpdates": updater.check(automatic:false)
+        case "installUpdate": updater.install()
         case "ready":
+            updater.check(automatic:true)
             emit("setWindowLayout",["compact":windowGrip?.compact ?? false])
             sendHistory();sendRecordings()
             if started {state();return}

@@ -259,6 +259,10 @@ header .push{margin-left:auto}
 .danger:hover{background:#67353b}
 dialog:has(#preferences){width:600px;max-height:94vh}
 #preferences h2{margin:0}
+#softwareUpdate{margin-bottom:20px;border-bottom:1px solid var(--line);padding-bottom:16px;gap:16px}
+#softwareUpdate small{display:block;margin-top:4px;color:var(--sub);line-height:1.4}
+#updatePrompt p{line-height:1.5}
+#updatePrompt .actions{justify-content:flex-end}
 #preferences .top{padding-bottom:20px;border-bottom:1px solid var(--line);margin-bottom:20px}
 #preferences h3{font-size:16px}
 #preferences .tabs button{height:32px}
@@ -788,9 +792,36 @@ function timeShiftSetting(){
  <select id="timeShift" onchange="send('timeShift',{value:this.value})">${options(choices,state.timeShiftMinutes)}</select>
  <p>Choose how much live TV to keep for rewinding. Applies when you next open a channel.</p>`
 }
+let software={current:'',latest:'',message:'',busy:false}
+function renderUpdate(){
+ const row=$('softwareUpdate')
+ if(!row)return
+ const action=software.latest?'Download and Install':'Check for Updates'
+ row.innerHTML=`<div class="grow">Relay ${esc(software.current)}
+  <small role="status">${esc(software.message)}</small></div>
+  ${software.latest&&!software.busy?btn('Check for Updates',"send('checkUpdates')",'clear'):''}
+  <button ${software.busy?'disabled':''} onclick="${software.latest?'offerUpdate()':"send('checkUpdates')"}">${action}</button>`
+}
+function offerUpdate(){
+ box(`<div id="updatePrompt"><h2>Relay ${esc(software.latest)} is available</h2>
+  <p id="updateText" role="status">You have Relay ${esc(software.current)}. Installing the update restarts Relay and closes the player.</p>
+  <div class="row actions">${btn('Later','closeBox()')}
+   <button class="primary" id="installRelay" onclick="send('installUpdate')">Install and Restart</button>
+  </div></div>`)
+}
+function updateState(value){
+ software=value
+ renderUpdate()
+ if(modal.open && $('updatePrompt')){
+  $('updateText').textContent=value.message
+  $('installRelay').disabled=value.busy || !value.latest
+ }else if(value.prompt && !modal.open){
+  offerUpdate()
+ }
+}
 function settings(playlists=false){
- box(`<div id="preferences"><div class="row top"><h2>Settings</h2><div class="tabs push">${btn('General','settings()',playlists?'':'sel')}${btn('Playlists','settings(true)',playlists?'sel':'')}</div></div>${playlists?'<div id="sourceRows"></div>':`<div>Live TV layout</div><div class="tabs" role="group" aria-label="Live TV layout" id="viewSetting">${viewButtons()}</div><label for="frequency">Automatic guide refresh</label><select id="frequency" onchange="send('hours',{value:this.value})">${options([[0,'When Relay opens'],...Array.from({length:23},(_,i)=>[i+2,'Every '+(i+2)+' hours'])],state.hours)}</select><p>Relay refreshes while open and catches up at launch. Times use your Mac’s time zone.</p>${timeShiftSetting()}<label for="speed">Movie and episode downloads</label><select id="speed" onchange="send('speed',{value:this.value})">${options([['paced','Playback speed'],['fast','Fast']],state.fastDownloads?'fast':'paced')}</select><p>Playback speed saves one title at a time in real time using FFmpeg. Fast can download two parts at once. Providers may detect either mode.</p>${accentControls()}`}</div><div class="row actions">${btn('Add playlist','edit()','','add')}${btn('Done','closeBox()','push primary')}</div>`)
- refreshSources();theme(state.accent||'#79baff')
+ box(`<div id="preferences"><div class="row top"><h2>Settings</h2><div class="tabs push">${btn('General','settings()',playlists?'':'sel')}${btn('Playlists','settings(true)',playlists?'sel':'')}</div></div>${playlists?'<div id="sourceRows"></div>':`<div class="row" id="softwareUpdate"></div><div>Live TV layout</div><div class="tabs" role="group" aria-label="Live TV layout" id="viewSetting">${viewButtons()}</div><label for="frequency">Automatic guide refresh</label><select id="frequency" onchange="send('hours',{value:this.value})">${options([[0,'When Relay opens'],...Array.from({length:23},(_,i)=>[i+2,'Every '+(i+2)+' hours'])],state.hours)}</select><p>Relay refreshes while open and catches up at launch. Times use your Mac’s time zone.</p>${timeShiftSetting()}<label for="speed">Movie and episode downloads</label><select id="speed" onchange="send('speed',{value:this.value})">${options([['paced','Playback speed'],['fast','Fast']],state.fastDownloads?'fast':'paced')}</select><p>Playback speed saves one title at a time in real time using FFmpeg. Fast can download two parts at once. Providers may detect either mode.</p>${accentControls()}`}</div><div class="row actions">${btn('Add playlist','edit()','','add')}${btn('Done','closeBox()','push primary')}</div>`)
+ renderUpdate();refreshSources();theme(state.accent||'#79baff')
 }
 function edit(existing=false,s={}){
  editID=existing?s.id:'' 

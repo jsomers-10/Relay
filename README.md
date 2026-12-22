@@ -1,4 +1,4 @@
-# Relay 2.3.1 for Mac
+# Relay 2.4.0 for Mac
 
 Open Relay.app and choose **Add playlist**. Enter a name and a link or browse for a local file. Leave the guide override blank to use automatic detection. You can supply your own XMLTV or XMLTV.gz link or file instead. The optional Public TV.m3u sample contains three free broadcaster links. To use it, choose Browse beside the M3U field, select the file, and leave the XMLTV field blank.
 
@@ -25,6 +25,12 @@ Review or cancel upcoming programs in **Home → Recordings**. The red close but
 Move your pointer over a live channel’s video. Click the red record circle to start and the red square to stop. Closing the player, switching streams or quitting also ends recording. Keep your Mac awake, allow disk space and use a source you have permission to record. With time-shifting enabled, Relay starts at the position you are watching and saves a continuous clip for the elapsed time until Stop. Later playback seeks do not change the recording. Saving a long clip can take time after Stop. Recording requires FFmpeg. Direct playback and scheduled recordings use a separate connection, so timing can vary with the provider’s startup delay.
 
 Open **Home → Recordings** to play, stop, export or delete a recording. **Save as MP4** exports a copy to **Downloads/Relay**. Use the Downloads arrow to reveal the saved file. Recordings remain in Relay until deleted, even if you delete their playlist. Deleting a recording leaves its exported copies untouched.
+
+## App updates
+
+Relay checks the latest stable GitHub release on launch. To check manually, open **Settings → General → Check for Updates**. Choose **Install and Restart** to replace the current copy and reopen Relay. Playback closes during restart. Finish recordings, downloads and playlist refreshes first.
+
+Updates use the GitHub CLI sign-in on your Mac for private access to jsomers-10/Relay. Install GitHub CLI in the standard Homebrew location and run `gh auth login` if needed. Run Relay from a writable folder. The updater verifies the signed archive before extraction and checks the app version, bundle ID and macOS code signature before replacement.
 
 ## Settings
 
