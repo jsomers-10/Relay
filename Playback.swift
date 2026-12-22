@@ -1,0 +1,730 @@
+import AppKit
+import AVKit
+import AVFoundation
+
+// Load the user's installed VLC 3 at runtime so a Mac without VLC can use AVKit.
+private typealias Handle = OpaquePointer
+private struct VLC {
+    static let shared = VLC()
+    let instance: Handle
+    let location: @convention(c) (Handle, UnsafePointer<CChar>) -> Handle?
+    let option: @convention(c) (Handle, UnsafePointer<CChar>) -> Void
+    let create: @convention(c) (Handle) -> Handle?
+    let releaseMedia, release, stop, pause: @convention(c) (Handle) -> Void
+    let attach: @convention(c) (Handle, UnsafeMutableRawPointer) -> Void
+    let play, state, seekable: @convention(c) (Handle) -> Int32
+    let length, time: @convention(c) (Handle) -> Int64
+    let seek: @convention(c) (Handle, Int64) -> Void
+    let volume: @convention(c) (Handle, Int32) -> Int32
+    init?() {
+        let root = "/Applications/VLC.app/Contents/MacOS"
+        guard dlopen(root+"/lib/libvlccore.9.dylib", RTLD_GLOBAL | RTLD_NOW) != nil,
+              let lib = dlopen(root+"/lib/libvlc.dylib", RTLD_GLOBAL | RTLD_NOW) else { return nil }
+        setenv("VLC_PLUGIN_PATH", root+"/plugins", 1)
+        enum Fault: Error { case missing }
+        func load<T>(_ name: String) throws -> T {
+            guard let address = dlsym(lib,"libvlc_"+name) else { throw Fault.missing }
+            return unsafeBitCast(address, to: T.self)
+        }
+        do {
+            location = try load("media_new_location")
+            option = try load("media_add_option")
+            create = try load("media_player_new_from_media")
+            releaseMedia = try load("media_release")
+            release = try load("media_player_release")
+            stop = try load("media_player_stop")
+            pause = try load("media_player_pause")
+            attach = try load("media_player_set_nsobject")
+            play = try load("media_player_play")
+            state = try load("media_player_get_state")
+            seekable = try load("media_player_is_seekable")
+            length = try load("media_player_get_length")
+            time = try load("media_player_get_time")
+            seek = try load("media_player_set_time")
+            volume = try load("audio_set_volume")
+            let start: @convention(c) (Int32, UnsafePointer<UnsafePointer<CChar>?>) -> Handle? = try load("new")
+            let args = ["--intf=dummy", "--no-video-title-show", "--vout=macosx", "--quiet", "--no-lua", "--no-spu", "--no-sub-autodetect-file"].map { (s: String) in strdup(s) }
+            defer { args.forEach { free($0) } }
+            guard let engine = start(Int32(args.count),args.map { UnsafePointer<CChar>($0) }) else { return nil }
+            instance = engine
+        } catch { return nil }
+    }
+}
+
+private var activeTV: TVWindow?
+func saveCurrentPlayback(){activeTV?.checkpoint(closing:true);activeTV?.timeShift?.stop()}
+func playMedia(_ url: URL, title: String, metadata: [String:String], live:Bool = false, ticket:WatchTicket?=nil, upcoming:ArraySlice<MediaItem> = []) {
+    activeTV?.window?.close()
+    let tv = TVWindow(url, title, metadata,live)
+    tv.ticket=ticket
+    tv.upcoming=upcoming
+    activeTV = tv
+    tv.showWindow(nil)
+    tv.window?.makeKeyAndOrderFront(nil)
+    tv.start()
+}
+
+private final class PlaybackSlider: NSSlider {
+    private(set) var dragging = false
+    var commit: (() -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled, let window, let cell = cell as? NSSliderCell else { return }
+        // Keep the same track geometry while the preview label changes width.
+        let knob = cell.knobRect(flipped: isFlipped)
+        let track = cell.barRect(flipped: isFlipped)
+        let width = track.width - knob.width
+        guard width > 0 else { return }
+        let down = convert(event.locationInWindow, from: nil)
+        let offset = knob.contains(down) ? down.x - knob.midX : 0
+        let initialX = event.locationInWindow.x
+        dragging = true
+        var current = event
+        while true {
+            let x = down.x + (current.locationInWindow.x - initialX) - offset
+            let fraction = min(1, max(0, (x - track.minX - knob.width / 2) / width))
+            doubleValue = minValue + fraction * (maxValue - minValue)
+            if let action { sendAction(action, to: target) }
+            guard current.type != .leftMouseUp,
+                  let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) else { break }
+            current = next
+        }
+        dragging = false
+        commit?()
+    }
+}
+
+private final class TVWindow: NSWindowController, NSWindowDelegate {
+    var url: URL, metadata: [String:String]
+    var upcoming: ArraySlice<MediaItem> = []
+    private var switchingEpisode = false
+    let live:Bool
+    var ticket:WatchTicket?
+    let screenView = NSView()
+    let status = NSTextField(labelWithString: "Connecting…")
+    let toggle = NSButton()
+    let seek = PlaybackSlider()
+    private var pendingSeek: (seconds: Double, deadline: Double)?
+    private var lastUpdate = 0.0
+    private var lastSample: (milliseconds: Int64, time: Double)?
+    let volume = NSSlider()
+    var timer: Timer?
+    var monitor: Any?
+    let controls = NSStackView()
+    var motion:Any?
+    var hideTimer:Timer?
+    let record=LiveRecordButton()
+    var timeShift:LiveTimeShift?
+    private let liveButton=NSButton()
+    private let rewindButton=NSButton()
+    private let forwardButton=NSButton()
+    private var liveRange:CMTimeRange?
+    private var timeline: (start: Double, end: Double, updated: Double)?
+    private var sliderStart = 0.0
+    private var bufferFailed=false
+    private var closed=false
+    let captions=RelayCaptions()
+    var nativeView:AVPlayerView?
+    private var fadeLink:CADisplayLink?
+    private var fadeStart=0.0,fadeDuration=0.0
+    private var fadeFrom:CGFloat=0,fadeTo:CGFloat=0
+    private func applyOpacity(_ alpha:CGFloat){
+        // One clock drives the overlay and the AppKit titlebar buttons. The
+        // video view and caption text are siblings, never part of this fade.
+        func apply(_ view:NSView){
+            view.alphaValue=alpha
+            view.isHidden=alpha==0 && fadeTo==0
+        }
+        apply(controls)
+        for type in [NSWindow.ButtonType.closeButton,.miniaturizeButton,.zoomButton]{
+            if let light=window?.standardWindowButton(type){apply(light)}
+        }
+    }
+    private func showControls(_ visible:Bool){
+        let target:CGFloat=visible ? 1:0
+        guard target != fadeTo else{return}
+        fadeFrom=controls.alphaValue
+        fadeTo=target
+        fadeStart=CACurrentMediaTime()
+        fadeDuration=(visible ? 0.18:0.24)*Double(abs(fadeTo-fadeFrom))
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || fadeDuration<0.01{
+            fadeLink?.invalidate();fadeLink=nil
+            applyOpacity(target);return
+        }
+        applyOpacity(fadeFrom)
+        if fadeLink==nil{
+            let link=screenView.displayLink(target:self,selector:#selector(stepFade))
+            fadeLink=link
+            link.add(to:.main,forMode:.common)
+        }
+    }
+    @objc private func stepFade(){
+        let t=max(0,min(1,(CACurrentMediaTime()-fadeStart)/fadeDuration))
+        if t>=1{
+            fadeLink?.invalidate();fadeLink=nil
+            applyOpacity(fadeTo)
+        }else{
+            let ease=CGFloat(t*t*(3-2*t))
+            applyOpacity(fadeFrom+(fadeTo-fadeFrom)*ease)
+        }
+    }
+    func windowDidEnterFullScreen(_ notification:Notification){applyOpacity(controls.alphaValue)}
+    func windowDidExitFullScreen(_ notification:Notification){applyOpacity(controls.alphaValue)}
+    func showOnMovement(){
+        applyOpacity(0)
+        window?.acceptsMouseMovedEvents=true
+        motion=NSEvent.addLocalMonitorForEvents(matching:[.mouseMoved,.leftMouseDragged,.rightMouseDragged]){[weak self] event in
+            if let self, event.window === self.window {self.mouseActivity()}
+            return event
+        }
+    }
+    func mouseActivity(){
+        hideTimer?.invalidate()
+        showControls(true)
+        hideTimer=Timer.scheduledTimer(withTimeInterval:3,repeats:false){[weak self] _ in
+            guard let self else{return}
+            if self.captions.menuVisible{self.mouseActivity();return}
+            self.showControls(false)
+        }
+    }
+    var player: Handle?
+    var native: AVPlayer?
+    var observation: NSKeyValueObservation?
+    var started = Date()
+    var playing = false
+
+    init(_ url: URL, _ title: String, _ metadata: [String:String], _ live:Bool) {
+        self.live=live
+        self.url = url
+        self.metadata = metadata
+        let w = NSWindow(contentRect: NSMakeRect(0,0,960,588), styleMask:[.titled,.closable,.resizable,.miniaturizable,.fullSizeContentView], backing:.buffered, defer:false)
+        super.init(window:w)
+        if live{record.configure(url,title,metadata)}
+        w.title = title
+        w.titlebarAppearsTransparent=true
+        w.titleVisibility = .hidden
+        w.titlebarSeparatorStyle = .none
+        w.isReleasedWhenClosed = false
+        w.delegate = self
+        w.backgroundColor = .black
+        w.appearance = NSAppearance(named:.darkAqua)
+        w.contentMinSize = NSSize(width:live ? 740:560,height:320)
+        w.collectionBehavior = [.fullScreenPrimary]
+        w.center()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func start() {
+        let minutes = live ? LiveTimeShift.minutes : 0
+        if minutes > 0 {
+            let buffer=LiveTimeShift()
+            timeShift=buffer
+            if buffer.start(url,metadata:metadata,minutes:minutes,completion:{[weak self] local in
+                guard let self,!self.closed else{return}
+                if let local {
+                    self.useNative(local)
+                    self.record.capture = { [weak self] in
+                        guard let player = self?.native, player.currentItem?.status == .readyToPlay else {
+                            throw Failure("Live TV is still loading.")
+                        }
+                        return try buffer.clip(at:player.currentTime().seconds)
+                    }
+                }
+                else{self.timeShift=nil;self.bufferFailed=true;self.startDirect()}
+            }){
+                installControls()
+                record.isEnabled = false
+                status.stringValue="Buffering live TV…"
+                mouseActivity()
+                return
+            }
+            timeShift=nil
+            bufferFailed=true
+        }
+        startDirect()
+    }
+    private func startDirect() {
+        if bufferFailed {
+            record.isEnabled = true
+            for button in [rewindButton, forwardButton, liveButton] { button.removeFromSuperview() }
+        }
+        guard let v = VLC.shared, let media = v.location(v.instance,url.absoluteString) else { useNative(); return }
+        defer { v.releaseMedia(media) }
+        for (key, value) in metadata where !value.contains("\n") && !value.contains("\r") {
+            switch key.lowercased() {
+            case "http-user-agent","user-agent","user_agent": v.option(media,":http-user-agent="+value)
+            case "http-referrer","http-referer","referer": v.option(media,":http-referrer="+value)
+            case "network-caching","live-caching":
+                if let ms=Int(value),(0...60000).contains(ms){v.option(media,":"+key.lowercased()+"="+String(ms))}
+            default: break
+            }
+        }
+        guard let p = v.create(media) else { useNative(); return }
+        player = p
+        if controls.superview==nil{installControls()}
+        v.attach(p,Unmanaged.passUnretained(screenView).toOpaque())
+        if v.play(p) != 0 { status.stringValue = "Unable to open stream" }
+    }
+    private func installControls(){
+        let content = window!.contentView!
+        controls.wantsLayer=true
+        controls.layer?.backgroundColor=NSColor.black.withAlphaComponent(0.86).cgColor
+        controls.edgeInsets=NSEdgeInsets(top:0,left:16,bottom:0,right:16)
+        controls.spacing = 12
+        controls.orientation = .horizontal
+        for view in [screenView,controls] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(view)
+        }
+        func button(_ b:NSButton, _ icon:String, _ title:String, _ action:Selector) {
+            b.image = NSImage(systemSymbolName:icon,accessibilityDescription:title)
+            b.isBordered = false
+            b.toolTip = title
+            b.target = self
+            b.action = action
+            b.widthAnchor.constraint(equalToConstant:24).isActive = true
+            controls.addArrangedSubview(b)
+        }
+        button(toggle,"pause.fill","Play or pause (Space)",#selector(togglePlay))
+        if timeShift != nil {
+            button(rewindButton,"gobackward.15","Rewind 15 seconds (Left Arrow)",#selector(rewindLive))
+            button(forwardButton,"goforward.15","Fast-forward 15 seconds (Right Arrow)",#selector(forwardLive))
+            rewindButton.isEnabled=false
+            forwardButton.isEnabled=false
+        }
+        status.font = .monospacedDigitSystemFont(ofSize:12,weight:.regular)
+        status.lineBreakMode = .byTruncatingTail
+        if timeShift != nil {
+            // Keep the track stationary as the delay label changes to “Live”.
+            status.widthAnchor.constraint(equalToConstant: 112).isActive = true
+        }
+        controls.addArrangedSubview(status)
+        seek.trackFillColor=playerAccent;volume.trackFillColor=playerAccent
+        seek.target = self
+        seek.action = #selector(scrub)
+        seek.isContinuous = true
+        seek.commit = { [weak self] in self?.scrub() }
+        seek.isEnabled = false
+        seek.setAccessibilityLabel("Playback position")
+        controls.addArrangedSubview(seek)
+        seek.setContentHuggingPriority(.defaultLow, for:.horizontal)
+        seek.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
+        button(NSButton(),"speaker.wave.2.fill","Mute or unmute",#selector(mute))
+        volume.maxValue = 100
+        volume.doubleValue = 80
+        volume.target = self
+        volume.action = #selector(adjust)
+        volume.setAccessibilityLabel("Volume")
+        controls.addArrangedSubview(volume)
+        if timeShift != nil {
+            liveButton.title="Live"
+            liveButton.isBordered=false
+            liveButton.font = .systemFont(ofSize:12,weight:.semibold)
+            liveButton.target=self
+            liveButton.action = #selector(jumpLive)
+            liveButton.toolTip="Jump to live broadcast"
+            liveButton.setAccessibilityLabel("Jump to live broadcast")
+            liveButton.isEnabled=false
+            controls.addArrangedSubview(liveButton)
+        }
+        if live {
+            controls.addArrangedSubview(record)
+            record.widthAnchor.constraint(equalToConstant:28).isActive=true
+        }
+        controls.addArrangedSubview(captions.button)
+        captions.button.widthAnchor.constraint(equalToConstant:28).isActive=true
+        captions.install(in:content)
+        captions.position={ [weak self] in
+            if let p=self?.player,let v=VLC.shared{return Double(v.time(p))/1000}
+            return self?.native?.currentTime().seconds ?? 0
+        }
+        button(NSButton(),"arrow.up.left.and.arrow.down.right","Full screen",#selector(expand))
+        NSLayoutConstraint.activate([
+            screenView.topAnchor.constraint(equalTo:content.topAnchor),
+            screenView.leadingAnchor.constraint(equalTo:content.leadingAnchor),
+            screenView.trailingAnchor.constraint(equalTo:content.trailingAnchor),
+            screenView.bottomAnchor.constraint(equalTo:content.bottomAnchor),
+            controls.leadingAnchor.constraint(equalTo:content.leadingAnchor),
+            controls.trailingAnchor.constraint(equalTo:content.trailingAnchor),
+            controls.bottomAnchor.constraint(equalTo:content.bottomAnchor),
+            controls.heightAnchor.constraint(equalToConstant:48),
+            volume.widthAnchor.constraint(equalToConstant:88)
+        ])
+        showOnMovement()
+        content.layoutSubtreeIfNeeded()
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            guard let self, !self.seek.dragging else { return }
+            let now = CACurrentMediaTime()
+            if now - self.lastUpdate >= 0.4 {
+                self.lastUpdate = now
+                self.checkpoint()
+                self.update()
+            } else if !self.controls.isHidden {
+                self.update()
+            }
+        }
+        monitor = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { [weak self] event in
+            guard let self, self.window?.isKeyWindow == true else {return event}
+            if event.keyCode==49 {
+                if !event.isARepeat{self.togglePlay()}
+                return nil
+            }
+            if event.keyCode == 123 || event.keyCode == 124 {
+                let direction: Double = event.keyCode == 123 ? -1 : 1
+                if self.liveRange != nil {
+                    self.skipLive(direction * 15)
+                } else if !self.live && event.modifierFlags.intersection([.command,.option,.control,.shift]).isEmpty {
+                    self.skipVideo(direction * 10)
+                } else { return event }
+                return nil
+            }
+            return event
+        }
+    }
+    func useNative(_ local:URL?=nil) {
+        let view = AVPlayerView()
+        native = AVPlayer(url:local ?? url)
+        view.player = native
+        view.controlsStyle = .none
+        view.autoresizingMask=[.width,.height]
+        view.frame=screenView.bounds
+        screenView.addSubview(view)
+        nativeView=view
+        native?.appliesMediaSelectionCriteriaAutomatically=false
+        if let item=native?.currentItem {
+            NotificationCenter.default.addObserver(self,selector:#selector(nativeJump),name:AVPlayerItem.timeJumpedNotification,object:item)
+            Task { @MainActor in
+                if let group=try? await item.asset.loadMediaSelectionGroup(for:.legible) {item.select(nil,in:group)}
+            }
+        }
+        if controls.superview==nil{installControls()}
+        adjust()
+        observation = native?.currentItem?.observe(\.status,options:[.initial,.new]) { [weak self] item,_ in
+            guard item.status == .failed else {return}
+            DispatchQueue.main.async {
+                guard let w = self?.window, w.isVisible else {return}
+                let alert = NSAlert()
+                alert.messageText = "This stream could not be played"
+                alert.informativeText = "Check the stream address or install VLC 3 in Applications for additional formats."
+                alert.beginSheetModal(for:w)
+            }
+        }
+        if let item=native?.currentItem {
+            NotificationCenter.default.addObserver(self,selector:#selector(nativeEnded(_:)),name:AVPlayerItem.didPlayToEndTimeNotification,object:item)
+        }
+        native?.play()
+    }
+    @objc private func nativeEnded(_ notification: Notification) {
+        guard let item = notification.object as? AVPlayerItem, item === native?.currentItem else { return }
+        playbackEnded()
+    }
+
+    private func playbackEnded() {
+        guard !closed, !switchingEpisode, let completed = ticket else { return }
+        completed.finish()
+        guard var next = upcoming.popFirst(), let link = URL(string:next.url) else { return }
+        if next.seriesPoster == nil { next.seriesPoster = completed.item.seriesPoster }
+        switchingEpisode = true
+        status.stringValue = "Loading next episode…"
+        seek.isEnabled = false
+        pendingSeek = nil
+        lastSample = nil
+        if captions.language.isEmpty { captions.stop() } else { captions.didSeek() }
+        releasePlayer { [weak self] in
+            guard let self, !self.closed else { return }
+            self.url = link
+            self.metadata = next.metadata
+            self.window?.title = next.title
+            self.ticket = WatchTicket(completed.source, next, restart:true)
+            self.started = Date()
+            self.playing = false
+            self.switchingEpisode = false
+            self.seek.doubleValue = 0
+            self.startDirect()
+        }
+    }
+
+    private func skipVideo(_ delta: Double) {
+        guard !switchingEpisode, !seek.dragging else { return }
+        let position: Double
+        let duration: Double
+        if let player, let vlc = VLC.shared, vlc.seekable(player) != 0 {
+            position = Double(vlc.time(player)) / 1000
+            duration = Double(vlc.length(player)) / 1000
+        } else if let native, let item = native.currentItem, !item.seekableTimeRanges.isEmpty {
+            position = native.currentTime().seconds
+            duration = item.duration.seconds
+        } else { return }
+        guard position.isFinite, duration.isFinite, duration > 0 else { return }
+        let target = min(duration, max(0, displayedPosition(position) + delta))
+        seek.maxValue = duration * 1000
+        seek.doubleValue = target * 1000
+        scrub()
+    }
+    func checkpoint(closing:Bool=false) {
+        guard let ticket else{return}
+        if let p=player,let v=VLC.shared {
+            let state=v.state(p)
+            if state == 6 && playing {
+                if !closing { playbackEnded() }
+                else { ticket.finish() }
+                return
+            }
+            guard state==3 || state==4 || (closing && playing) else{return}
+            ticket.observe(Double(v.time(p))/1000,duration:Double(v.length(p))/1000,seekable:v.seekable(p) != 0,closing:closing){
+                v.seek(p,Int64($0*1000))
+            }
+        }else if let native,let item=native.currentItem,item.status == .readyToPlay {
+            if live && native.timeControlStatus != .playing{return}
+            ticket.observe(native.currentTime().seconds,duration:item.duration.seconds,seekable:!item.seekableTimeRanges.isEmpty,closing:closing){
+                native.seek(to:CMTime(seconds:$0,preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero)
+            }
+        }
+    }
+    private func clock(_ ms: Int64) -> String {
+        let s = max(0, ms) / 1000
+        return String(format:"%lld:%02lld:%02lld",s/3600,s/60%60,s%60)
+    }
+
+    // VLC reports time in batches. Advance only briefly between samples
+    // and stop extrapolating when playback stalls or pauses.
+    private func vlcPosition(_ milliseconds: Int64, playing: Bool) -> Int64 {
+        let now = CACurrentMediaTime()
+        guard playing, let sample = lastSample, sample.milliseconds == milliseconds else {
+            lastSample = playing ? (milliseconds, now) : nil
+            return milliseconds
+        }
+        return milliseconds + Int64(min(0.3, now - sample.time) * 1000)
+    }
+
+    private func displayedPosition(_ actual: Double) -> Double {
+        guard let target = pendingSeek else { return actual }
+        if abs(target.seconds - actual) < 0.15 || CACurrentMediaTime() >= target.deadline {
+            pendingSeek = nil
+            return actual
+        }
+        return target.seconds
+    }
+
+    func update() {
+        guard !seek.dragging else { return }
+        if let native, let item = native.currentItem, timeShift != nil {
+            updateLive(native, item)
+            return
+        }
+        let state:Int32,total:Int64,actual:Int64,canSeek:Bool
+        if let p=player,let v=VLC.shared{
+            state=v.state(p);total=v.length(p);actual=vlcPosition(max(v.time(p),0),playing:state == 3);canSeek=v.seekable(p) != 0
+        }else if let native,let item=native.currentItem{
+            let duration=item.duration.seconds,position=native.currentTime().seconds
+            total=duration.isFinite ? Int64(duration*1000):0
+            actual=position.isFinite ? Int64(max(0,position)*1000):0
+            state=item.status == .failed ? 7:item.status != .readyToPlay ? 1:native.rate==0 ? 4:3
+            canSeek = !item.seekableTimeRanges.isEmpty
+        }else{return}
+        let position = Int64(displayedPosition(Double(actual)/1000) * 1000)
+        let t = total > 0 ? min(total, position) : position
+        seek.isEnabled = total > 0 && canSeek
+        seek.maxValue = Double(max(1,total))
+        seek.doubleValue = Double(t)
+        switch state {
+        case 3,4:
+            if !playing { adjust(); playing = true }
+            if live {
+                let behind = total > t ? total-t : 0
+                status.stringValue = (seek.isEnabled && t>0 && behind>30000) ? "Live  −"+clock(behind) : bufferFailed ? "Live · no buffer" : "Live"
+            } else { status.stringValue = total > 0 ? clock(t)+" / "+clock(total) : clock(t) }
+        case 5,6: status.stringValue = playing ? "Ended" : "Stream unavailable"
+        case 7: status.stringValue = "Stream unavailable"
+        default: status.stringValue = Date().timeIntervalSince(started) > 20 ? "Still connecting…" : "Connecting…"
+        }
+        if live && record.recording != nil{status.stringValue="Recording"}
+        let icon = state >= 4 ? "play.fill" : "pause.fill"
+        toggle.image = NSImage(systemSymbolName:icon,accessibilityDescription:state >= 4 ? "Play" : "Pause")
+    }
+    // HLS publishes the seekable window in whole segments. Advance the
+    // displayed bounds gradually, keeping the playhead on its media timestamp.
+    private func updateTimeline(start: Double, end: Double, position: Double) {
+        let now = CACurrentMediaTime()
+        var left = start
+        var right = end
+        if let previous = timeline, previous.end > start, previous.end <= end,
+           previous.start <= start, now - previous.updated < 1 {
+            let elapsed = now - previous.updated
+            func advance(_ value: Double, toward limit: Double) -> Double {
+                let gap = limit - value
+                // Catch up after delayed or batched playlist updates.
+                return min(limit, value + elapsed * max(1, gap / 3))
+            }
+            left = min(position, advance(previous.start, toward: start))
+            right = max(position, advance(previous.end, toward: end))
+        }
+        timeline = (left, right, now)
+        sliderStart = left
+        seek.maxValue = max(1, (right - left) * 1000)
+        seek.doubleValue = (position - left) * 1000
+    }
+
+    private func updateLive(_ player:AVPlayer,_ item:AVPlayerItem){
+        let range=item.seekableTimeRanges.last?.timeRangeValue
+        liveRange=rangeFlat(range)
+        let current=player.currentTime().seconds
+        let paused=player.timeControlStatus == .paused
+        toggle.image=NSImage(systemSymbolName:paused ? "play.fill":"pause.fill",accessibilityDescription:paused ? "Play":"Pause")
+        guard let range=liveRange else{
+            seek.isEnabled=false;liveButton.isEnabled=false
+            rewindButton.isEnabled=false;forwardButton.isEnabled=false
+            status.stringValue=item.status == .failed ? "Buffer unavailable":"Buffering live TV…"
+            return
+        }
+        let end=range.end.seconds,start=range.start.seconds
+        // Decoded frames can lead AVPlayer’s last published seekable range.
+        let position = max(start, displayedPosition(current.isFinite ? current : start))
+        let offset=max(0,end-position)
+        if record.recording == nil { record.isEnabled = true }
+        seek.isEnabled=true
+        seek.toolTip="Rewind or fast-forward within the live TV buffer"
+        updateTimeline(start: start, end: max(end, position), position: position)
+        liveButton.isEnabled=true
+        rewindButton.isEnabled=true;forwardButton.isEnabled=true
+        liveButton.contentTintColor=offset<=7 && !paused ? playerAccent : .secondaryLabelColor
+        let seconds=Int(offset)
+        let delay=seconds>=3600 ? String(format:"%d:%02d:%02d",seconds/3600,seconds/60%60,seconds%60) : String(format:"%d:%02d",seconds/60,seconds%60)
+        status.stringValue = timeShift?.isRunning == false ? "Broadcast ended":offset<=7 && !paused ? "Live":"−"+delay
+        if record.recording != nil{status.stringValue+=" · REC"}
+    }
+    private func rangeFlat(_ range:CMTimeRange?)->CMTimeRange?{
+        guard let range,range.start.seconds.isFinite,range.duration.seconds.isFinite,range.duration.seconds>=1 else{return nil}
+        return range
+    }
+    private func seekLive(to seconds:Double){
+        guard let native, seconds.isFinite,
+              let range = rangeFlat(native.currentItem?.seekableTimeRanges.last?.timeRangeValue) else { return }
+        let target=max(range.start.seconds,min(seconds,max(range.start.seconds,range.end.seconds-1)))
+        pendingSeek = (target, CACurrentMediaTime() + 2)
+        let requested = CMTime(seconds: target, preferredTimescale: 600)
+        native.seek(to: requested, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak native] finished in
+            DispatchQueue.main.async {
+                // A playlist refresh can resolve a paused seek to the preceding
+                // segment. Retry once only while this is still the requested time.
+                guard finished, let self, let native, !self.closed,
+                      self.pendingSeek?.seconds == target, native.timeControlStatus == .paused,
+                      abs(native.currentTime().seconds - target) > 0.2,
+                      native.currentItem?.seekableTimeRanges.contains(where: {
+                          $0.timeRangeValue.containsTime(requested)
+                      }) == true else { return }
+                native.seek(to: requested, toleranceBefore: .zero, toleranceAfter: .zero)
+            }
+        }
+        captions.didSeek()
+        mouseActivity()
+    }
+    private func skipLive(_ seconds:Double){
+        guard let native else{return}
+        seekLive(to:displayedPosition(native.currentTime().seconds)+seconds)
+    }
+    @objc private func rewindLive(){skipLive(-15)}
+    @objc private func forwardLive(){skipLive(15)}
+    @objc private func jumpLive(){
+        guard let range=liveRange else{return}
+        seekLive(to:range.end.seconds-3)
+        native?.play()
+    }
+    @objc func togglePlay() {
+        if let native{
+            if timeShift != nil {
+                if native.timeControlStatus == .paused{native.play()}else{native.pause()}
+                mouseActivity()
+                return
+            }
+            if native.rate==0{
+                if let duration=native.currentItem?.duration.seconds,duration.isFinite,native.currentTime().seconds>=duration-0.1{
+                    ticket?.manualSeek();native.seek(to:.zero)
+                }
+                native.play()
+            }else{native.pause()}
+            return
+        }
+        guard let p = player, let v = VLC.shared else {return}
+        if v.state(p) >= 5 { playMedia(url,title:window?.title ?? "",metadata:metadata,live:live,ticket:ticket.map{WatchTicket($0.source,$0.item)},upcoming:upcoming) }
+        else { v.pause(p) }
+    }
+    @objc func expand() { window?.toggleFullScreen(nil) }
+    @objc func adjust() { native?.volume=volume.floatValue/100; if let p = player { _ = VLC.shared?.volume(p,volume.intValue) } }
+    var previous = 80.0
+    @objc func mute() {
+        if volume.doubleValue > 0 { previous = volume.doubleValue; volume.doubleValue = 0 }
+        else { volume.doubleValue = previous }
+        adjust()
+    }
+    @objc func nativeJump(){captions.didSeek()}
+    @objc func scrub() {
+        guard !closed else { return }
+        if seek.dragging {
+            let time = Int64(seek.doubleValue)
+            let duration = Int64(seek.maxValue)
+            if let range = liveRange {
+                let delay = max(0, range.end.seconds - sliderStart - seek.doubleValue / 1000)
+                status.stringValue = time >= duration ? "Live" : "−" + clock(Int64(delay * 1000))
+            } else {
+                status.stringValue = clock(time)+" / "+clock(duration)
+            }
+            return
+        }
+        mouseActivity()
+        if liveRange != nil {
+            if seek.doubleValue >= seek.maxValue {
+                jumpLive()
+            } else {
+                seekLive(to: sliderStart + seek.doubleValue / 1000)
+            }
+            return
+        }
+        ticket?.manualSeek()
+        let seconds = seek.doubleValue / 1000
+        pendingSeek = (seconds, CACurrentMediaTime() + 2)
+        lastSample = nil
+        native?.seek(to:CMTime(seconds:seconds,preferredTimescale:600), toleranceBefore:.zero, toleranceAfter:.zero)
+        if let p=player {
+            VLC.shared?.seek(p,Int64(seek.doubleValue))
+            captions.didSeek()
+        }
+    }
+    func windowWillClose(_ notification: Notification) {
+        closed=true
+        record.finish()
+        timeShift?.stop();timeShift=nil
+        checkpoint(closing:true)
+        captions.stop()
+        timer?.invalidate()
+        fadeLink?.invalidate();fadeLink=nil
+        hideTimer?.invalidate()
+        if let motion{NSEvent.removeMonitor(motion)}
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        releasePlayer {}
+        if activeTV === self { activeTV = nil }
+    }
+
+    private func releasePlayer(_ completion: @escaping () -> Void) {
+        NotificationCenter.default.removeObserver(self,name:AVPlayerItem.didPlayToEndTimeNotification,object:nil)
+        NotificationCenter.default.removeObserver(self,name:AVPlayerItem.timeJumpedNotification,object:nil)
+        observation = nil
+        native?.pause()
+        nativeView?.player = nil
+        nativeView?.removeFromSuperview()
+        nativeView = nil
+        native = nil
+        if let p = player, let v = VLC.shared {
+            player = nil
+            // VLC may wait for AppKit to remove its OpenGL view during stop.
+            let address = UInt(bitPattern:p)
+            DispatchQueue.global().async { [screenView] in
+                let h = Handle(bitPattern:address)!
+                v.stop(h)
+                v.release(h)
+                DispatchQueue.main.async { _ = screenView; completion() }
+            }
+        } else {
+            completion()
+        }
+    }
+}

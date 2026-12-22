@@ -1,0 +1,845 @@
+import WebKit
+import AppKit
+
+struct Source: Codable {
+    var id = UUID().uuidString
+    var name: String
+    var url: String
+    var epg: String
+    var catalog:String?,direct:Bool?
+    var updated: Date?
+    var synced: Date?
+    var playlist = PlaylistData()
+    var guide = TVGuide()
+    var guideLinks:[String] {
+        if !epg.isEmpty{return [epg]}
+        if !playlist.epgURLs.isEmpty{return playlist.epgURLs}
+        if direct != true,let builtIn=SeriesPosters.endpoint(url,guide:true){return [builtIn.absoluteString]}
+        return []
+    }
+}
+extension Source {
+    // Called on the playlist reader queue for both library and history playback.
+    func remainingEpisodes(after current: MediaItem) -> ArraySlice<MediaItem> {
+        guard current.kind == "series", !current.show.isEmpty else { return [] }
+        let entries: [MediaItem]
+        if let catalog {
+            guard let db = try? Catalog(catalog) else { return [] }
+            entries = (try? db.episodes(current.show, "")) ?? []
+        } else {
+            entries = playlist.items.filter { $0.kind == "series" &&
+                $0.show.caseInsensitiveCompare(current.show) == .orderedSame }
+        }
+        var seen = Set<[String]>()
+        let ordered = entries.filter { item in
+            guard let link = URL(string:item.url),
+                  streamSchemes.contains(link.scheme?.lowercased() ?? ""),
+                  !link.isFileURL || url.hasPrefix("file:") else { return false }
+            return seen.insert(item.watchIdentity).inserted
+        }.sorted { ($0.season, $0.episode) < ($1.season, $1.episode) }
+        guard let index = ordered.firstIndex(where: { $0.watchIdentity == current.watchIdentity }) else { return [] }
+        return ordered.suffix(from:index + 1)
+    }
+}
+
+struct Failure: LocalizedError {
+    var errorDescription: String?
+    init(_ s:String){ errorDescription=s }
+}
+let fm = FileManager.default
+let root = fm.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("RelayIPTV")
+func path(_ id:String)->URL { root.appendingPathComponent(id+".json") }
+func encode<T:Encodable>(_ obj:T)throws->Data {
+    let e=JSONEncoder(); e.dateEncodingStrategy = .millisecondsSince1970
+    return try e.encode(obj)
+}
+func fetch(_ value:String,provider:Bool=false) async throws -> (Data,URL) {
+    guard let url=URL(string:value) else { throw Failure("Check the source address.") }
+    var data:Data
+    var base=url
+    if url.isFileURL { data=try Data(contentsOf:url) }
+    else {
+        guard ["http","https"].contains(url.scheme?.lowercased() ?? "") else { throw Failure("Use an HTTP or HTTPS link.") }
+        var req=URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:90)
+        req.setValue("VLC/3.0.21 LibVLC/3.0.21", forHTTPHeaderField:"User-Agent")
+        let session=provider ? URLSession(configuration:.ephemeral,delegate:SameServer(),delegateQueue:nil) : URLSession.shared
+        defer{if provider{session.finishTasksAndInvalidate()}}
+        let (bytes,r)=try await session.data(for:req)
+        guard let response=r as? HTTPURLResponse,(200..<300).contains(response.statusCode) else {throw Failure("Server returned HTTP \((r as? HTTPURLResponse)?.statusCode ?? 0). Check the link.")}
+        data=bytes; base=r.url ?? url
+    }
+    if data.starts(with:[31,139]) {
+        let tmp=fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try data.write(to:tmp); defer {try? fm.removeItem(at:tmp)}
+        let p=Process(), pipe=Pipe()
+        p.executableURL=URL(fileURLWithPath:"/usr/bin/gzip")
+        p.arguments=["-dc",tmp.path]; p.standardOutput=pipe; try p.run()
+        data=pipe.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit()
+        if p.terminationStatus != 0 {throw Failure("Couldn’t decompress the feed.")}
+    }
+    return (data,base)
+}
+func removeCatalog(_ key:String?) {
+    guard let key else{return}
+    for suffix in ["",".source","-journal",".posters"]{try? fm.removeItem(at:root.appendingPathComponent(key+suffix))}
+}
+func importSource(_ s:inout Source,progress:@escaping(Int)->Void) async throws {
+    let raw=s.url
+    let address=streamAddress(String(raw.prefix{$0 != "|"}))
+    guard let url=URL(string:address),let scheme=url.scheme?.lowercased(),streamSchemes.contains(scheme) else{throw Failure("Enter a playlist link, file or supported stream URL.")}
+    let direct=s.direct==true || raw.contains("|") || !["http","https","file"].contains(scheme) || address != String(raw.prefix{$0 != "|"}) || ["ts","mp4","mkv","mov","aac","mp3","webm","mpd","flac","m4v"].contains(url.pathExtension.lowercased())
+    if direct {
+        var item=MediaItem(title:s.name,url:url.absoluteString)
+        item.raw=raw
+        item.metadata=try parseM3U(Data(raw.utf8),base:url).items.first?.metadata ?? [:]
+        item.metadata["format"]=url.pathExtension.lowercased()=="m3u8" ? "HLS" : "Network stream"
+        s.playlist=PlaylistData(sourceText:raw,items:[item]);s.catalog=nil
+        return
+    }
+    let key=UUID().uuidString+".sqlite"
+    let file=root.appendingPathComponent(key+".source")
+    var base=url
+    do {
+        if url.isFileURL {
+            try fm.copyItem(at:url,to:file)
+        } else {
+            var req=URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:120)
+            req.setValue("VLC/3.0.21 LibVLC/3.0.21",forHTTPHeaderField:"User-Agent")
+            let (tmp,r)=try await URLSession.shared.download(for:req)
+            guard let response=r as? HTTPURLResponse,(200..<300).contains(response.statusCode) else {throw Failure("Server returned HTTP \((r as? HTTPURLResponse)?.statusCode ?? 0). Check the link.")}
+            base=r.url ?? url
+            try fm.moveItem(at:tmp,to:file)
+        }
+        let h=try FileHandle(forReadingFrom:file)
+        let magic=try h.read(upToCount:2);try h.close()
+        if magic==Data([31,139]) {
+            let tmp=file.appendingPathExtension("unpacked")
+            defer{try? fm.removeItem(at:tmp)}
+            guard fm.createFile(atPath:tmp.path,contents:nil) else {throw Failure("Check free disk space.")}
+            let out=try FileHandle(forWritingTo:tmp)
+            let p=Process();p.executableURL=URL(fileURLWithPath:"/usr/bin/gzip")
+            p.arguments=["-dc",file.path];p.standardOutput=out
+            try p.run();p.waitUntilExit();try out.close()
+            guard p.terminationStatus==0 else{throw Failure("Could not unpack this playlist.")}
+            try fm.removeItem(at:file);try fm.moveItem(at:tmp,to:file)
+        }
+        s.playlist=try Catalog(key,create:true).build(file,base:base,name:s.name,original:url,progress:progress)
+        s.catalog=key
+    } catch {removeCatalog(key);throw error}
+}
+func refresh(_ source:Source, playlist:Bool,progress:@escaping(Int)->Void) async throws -> (Source,String) {
+    var s=source
+    if playlist {
+        try await importSource(&s,progress:progress)
+        s.updated=Date()
+    }
+    let feeds=s.guideLinks
+    if feeds.isEmpty {
+        s.guide=TVGuide(); s.synced=nil
+        return (s,playlist ? "Saved" : "No XMLTV link found. Add one in Edit playlist.")
+    }
+    var guide=TVGuide()
+    do {
+        for link in feeds {
+            if s.epg.isEmpty && URL(string:s.url)?.isFileURL != true && URL(string:link)?.isFileURL == true { continue }
+            let (data,_)=try await fetch(link,provider:s.epg.isEmpty && s.playlist.epgURLs.isEmpty)
+            let part=try parseXMLTV(data)
+            guide.programmes.merge(part.programmes){ a,b in a.isEmpty ? b:a }
+            guide.logos.merge(part.logos){a,_ in a}
+            guide.aliases.merge(part.aliases){a,_ in a}
+        }
+        guard !guide.programmes.isEmpty else {throw Failure("No upcoming listings found.")}
+        let used:Set<String>?
+        if let catalog=s.catalog {
+            used=try Catalog(catalog).matchingChannels(guide)
+        } else {
+            let channels=s.playlist.items.filter{$0.kind=="live"}
+            used=channels.isEmpty ? nil:Set(channels.map{guide.key($0)})
+        }
+        if let used {
+            guide.programmes=guide.programmes.filter{used.contains($0.key)}
+            guard !guide.programmes.isEmpty else{throw Failure("No channel IDs or names matched this guide.")}
+        }
+        s.guide=guide; s.synced=Date()
+        return (s,playlist ? "Playlist and guide updated" : "Guide updated")
+    } catch {
+        if !playlist { throw error }
+        return (s,"Playlist updated. Guide unavailable. "+error.localizedDescription)
+    }
+}
+final class RelayWindow:NSWindow {
+    var dragRegions=[ClosedRange<CGFloat>]()
+    override func sendEvent(_ event:NSEvent){
+        let point=event.locationInWindow
+        if event.type == .leftMouseDown,let view=contentView,point.y>=view.bounds.height-64,
+           point.x>=96,dragRegions.contains(where:{$0.contains(point.x)}){
+            if event.clickCount==2{performZoom(nil)}else{performDrag(with:event)}
+            return
+        }
+        super.sendEvent(event)
+    }
+}
+// The header spans the window for pointer tracking. Only the traffic lights and
+// the empty space around them intercept events intended for the web view.
+final class TrafficSymbol:NSImageView { override func hitTest(_ point:NSPoint)->NSView?{nil} }
+final class WindowGrip:NSView {
+    private let types:[NSWindow.ButtonType]=[.closeButton,.miniaturizeButton,.zoomButton]
+    private var lights=[NSButton]()
+    private var tracking:NSTrackingArea?
+    private var glyphs=[NSImageView]()
+    private(set) var compact=false
+    var layoutChanged:((Bool)->Void)?
+    private var fadeLink:CADisplayLink?
+    private var startTime=0.0,duration=0.0
+    private var startAlpha:CGFloat=1
+    private var showingLights=true
+    private var menuTracking:Timer?
+    private func opacity(_ alpha:CGFloat){
+        showingLights = !compact && alpha>0.5
+        for light in lights{
+            light.alphaValue=alpha
+            light.isHidden=compact && alpha==0
+        }
+    }
+    private func layout(compact next:Bool){
+        guard next != compact else{return}
+        compact=next
+        layoutChanged?(next)
+        startAlpha=lights.first?.alphaValue ?? 1
+        let target:CGFloat=next ? 0:1
+        duration=(next ? 0.24:0.18)*Double(abs(target-startAlpha))
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || duration<0.01 || window?.styleMask.contains(.fullScreen) != true{
+            fadeLink?.invalidate();fadeLink=nil
+            opacity(target);return
+        }
+        // Give the wordmark time to move out of the traffic lights' path.
+        startTime=CACurrentMediaTime() + (!next && startAlpha<0.1 ? 0.08:0)
+        opacity(startAlpha)
+        if fadeLink==nil{
+            let link=displayLink(target:self,selector:#selector(stepFade))
+            fadeLink=link;link.add(to:.main,forMode:.common)
+        }
+    }
+    @objc private func stepFade(){
+        let t=max(0,min(1,(CACurrentMediaTime()-startTime)/duration))
+        let target:CGFloat=compact ? 0:1
+        if t>=1{
+            fadeLink?.invalidate();fadeLink=nil;opacity(target)
+        }else{
+            opacity(startAlpha+(target-startAlpha)*CGFloat(t*t*(3-2*t)))
+        }
+    }
+    // AppKit animates the detached window's alpha when the menu opens.
+    // Hide its contents before hover so that animation has nothing to reveal.
+    private weak var detachedBar:NSWindow?
+    private weak var detachedContent:NSView?
+    private var previousHidden=false
+    private var previousIgnore=false
+    private func hideDetachedBar(){
+        guard let w=window,w.styleMask.contains(.fullScreen),
+              let bar=w.standardWindowButton(.closeButton)?.window,bar !== w,
+              let content=bar.contentView,content !== w.contentView else{return}
+        if detachedContent !== content{
+            restoreBar()
+            detachedBar=bar
+            detachedContent=content
+            previousHidden=content.isHidden
+            previousIgnore=bar.ignoresMouseEvents
+        }
+        if !content.isHidden{content.isHidden=true}
+        if !bar.ignoresMouseEvents{bar.ignoresMouseEvents=true}
+    }
+    private func restoreBar(){
+        detachedContent?.isHidden=previousHidden
+        detachedBar?.ignoresMouseEvents=previousIgnore
+        detachedContent=nil
+        detachedBar=nil
+    }
+    @objc private func stopTrackingMenu(){
+        menuTracking?.invalidate();menuTracking=nil
+        restoreBar()
+    }
+    private func followMenu(){
+        hideDetachedBar()
+        guard menuTracking==nil else{return}
+        // The system owns mouse events over the menu bar, including on
+        // displays where the menu lies entirely above the window frame.
+        let timer=Timer(timeInterval:0.05,repeats:true){[weak self] timer in
+            guard let self,let w=self.window,w.styleMask.contains(.fullScreen) else{
+                timer.invalidate();self?.stopTrackingMenu();return
+            }
+            guard w.isVisible,w.occlusionState.contains(.visible) else{return}
+            self.hideDetachedBar()
+            self.updatePointer(self.convert(w.mouseLocationOutsideOfEventStream,from:nil))
+        }
+        menuTracking=timer;RunLoop.main.add(timer,forMode:.common)
+    }
+    override func viewWillMove(toWindow newWindow:NSWindow?){
+        if newWindow==nil{
+            stopTrackingMenu()
+            fadeLink?.invalidate();fadeLink=nil
+        }
+        super.viewWillMove(toWindow:newWindow)
+    }
+    override func hitTest(_ point:NSPoint)->NSView?{
+        let local=convert(point,from:superview)
+        guard showingLights,bounds.contains(local),local.x<84 else{return nil}
+        return super.hitTest(point)
+    }
+    override func mouseDown(with event:NSEvent){window?.performDrag(with:event)}
+    override func acceptsFirstMouse(for event:NSEvent?) -> Bool{true}
+    override func updateTrackingAreas(){
+        super.updateTrackingAreas()
+        if let tracking{removeTrackingArea(tracking)}
+        let area=NSTrackingArea(rect:.zero,options:[.activeAlways,.inVisibleRect,.mouseEnteredAndExited,.mouseMoved,.enabledDuringMouseDrag],owner:self,userInfo:nil)
+        addTrackingArea(area);tracking=area
+    }
+    func install(in window:NSWindow){
+        let actions=[#selector(NSWindow.performClose(_:)),#selector(NSWindow.performMiniaturize(_:)),#selector(NSWindow.toggleFullScreen(_:))]
+        for (index,type) in types.enumerated(){
+            guard let button=NSWindow.standardWindowButton(type,for:window.styleMask) else{continue}
+            button.setFrameOrigin(NSPoint(x:16+index*20,y:32-Int(button.frame.height/2)))
+            button.target=window;button.action=actions[index]
+            addSubview(button);lights.append(button)
+            let glyph=TrafficSymbol(frame:button.bounds)
+            glyph.imageScaling = .scaleNone
+            glyph.isHidden=true
+            glyph.setAccessibilityElement(false)
+            button.addSubview(glyph);glyphs.append(glyph)
+        }
+        NotificationCenter.default.addObserver(self,selector:#selector(stopTrackingMenu),name:NSWindow.willExitFullScreenNotification,object:window)
+        for name in [NSWindow.didEnterFullScreenNotification,NSWindow.didExitFullScreenNotification,NSWindow.didBecomeKeyNotification,NSWindow.didDeminiaturizeNotification]{
+            NotificationCenter.default.addObserver(self,selector:#selector(sync),name:name,object:window)
+        }
+        sync()
+    }
+    @objc private func sync(){
+        guard let window else{return}
+        let full=window.styleMask.contains(.fullScreen)
+        if full{followMenu()}else{stopTrackingMenu()}
+        let labels=["Close","Minimize",full ? "Exit Full Screen":"Enter Full Screen"]
+        for type in types{window.standardWindowButton(type)?.isHidden=true}
+        for (index,button) in lights.enumerated(){
+            button.toolTip=labels[index];button.setAccessibilityLabel(labels[index])
+            button.isEnabled=index != 1 || !full
+            glyphs[index].image=NSImage(size:button.bounds.size,flipped:false){rect in
+                // Draw an opaque center to avoid doubling a native hover symbol.
+                let center=NSPoint(x:rect.midX,y:rect.midY)
+                let colors:[UInt32]=[0xff5f57,0xfebc2e,0x28c840]
+                let rgb=colors[index]
+                NSColor(srgbRed:CGFloat(rgb>>16)/255,green:CGFloat(rgb>>8&255)/255,blue:CGFloat(rgb&255)/255,alpha:1).setFill()
+                NSBezierPath(ovalIn:rect.insetBy(dx:1,dy:1)).fill()
+                NSColor.black.withAlphaComponent(0.68).set()
+                let path=NSBezierPath();path.lineWidth=1.4;path.lineCapStyle = .round
+                func pt(_ x:CGFloat,_ y:CGFloat)->NSPoint{NSPoint(x:center.x+x,y:center.y+y)}
+                switch index {
+                case 0:
+                    path.move(to:pt(-2.7,-2.7));path.line(to:pt(2.7,2.7))
+                    path.move(to:pt(-2.7,2.7));path.line(to:pt(2.7,-2.7));path.stroke()
+                case 1:
+                    path.move(to:pt(-3.4,0));path.line(to:pt(3.4,0));path.stroke()
+                default:
+                    for sign:CGFloat in [-1,1]{
+                        let a:CGFloat=full ? 0.7:3.2, b:CGFloat=full ? 3.6:-1
+                        path.move(to:pt(-sign*a,sign*a));path.line(to:pt(-sign*b,sign*a))
+                        path.line(to:pt(-sign*a,sign*b));path.close()
+                    }
+                    path.fill()
+                }
+                return true
+            }
+        }
+        updatePointer(convert(window.mouseLocationOutsideOfEventStream,from:nil))
+    }
+    private func updatePointer(_ p:NSPoint){
+        let inside=bounds.contains(p)
+        let full=window?.styleMask.contains(.fullScreen)==true
+        // A revealed menu can sit above the content safe area or cover its
+        // top edge. AppKit stops sending tracking-area moves while it is open.
+        var overMenu=false
+        if full,let window,let screen=window.screen{
+            let global=window.convertPoint(toScreen:convert(p,to:nil))
+            let margin=max(screen.frame.maxY-window.frame.maxY,screen.safeAreaInsets.top,NSStatusBar.system.thickness)
+            overMenu=global.x>=window.frame.minX && global.x<window.frame.maxX &&
+                global.y>=screen.frame.maxY-margin && global.y<=screen.frame.maxY
+        }
+        let hide=full && !inside && !overMenu
+        layout(compact:hide)
+        let hover=inside && NSRect(x:10,y:18,width:66,height:28).contains(p)
+        for (i,light) in lights.enumerated(){
+            glyphs[i].isHidden = !hover || !light.isEnabled
+        }
+    }
+    override func mouseMoved(with event:NSEvent){updatePointer(convert(event.locationInWindow,from:nil))}
+    override func mouseEntered(with event:NSEvent){mouseMoved(with:event)}
+    override func mouseExited(with event:NSEvent){
+        guard let window else{return}
+        updatePointer(convert(window.mouseLocationOutsideOfEventStream,from:nil))
+    }
+}
+final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessageHandler,WKNavigationDelegate {
+    func window(_ window:NSWindow,willUseFullScreenPresentationOptions options:NSApplication.PresentationOptions)->NSApplication.PresentationOptions{
+        // Relay embeds its controls in its own header. Do not slide in a
+        // second AppKit title/toolbar alongside the system menu.
+        options.subtracting(.autoHideToolbar)
+    }
+    private weak var windowGrip:WindowGrip?
+    var window:NSWindow!
+    var web:WKWebView!
+    var sources=[Source]()
+    var jobs=[MovieDownload]()
+    private var counts=[String:Int]()
+    func sendHistory(){
+        emit("historyState",["items":WatchHistory.shared.rows])
+    }
+    lazy var schedule = RecordingSchedule(defaults:defaults)
+    func sendRecordings(){
+        emit("recordingState",["items":Recordings.shared.items,"plans":schedule.rows])
+    }
+    func applicationWillTerminate(_ notification:Notification){saveCurrentPlayback()}
+    func updateCounts(){
+        let pending=sources.compactMap{$0.catalog}.filter{counts[$0]==nil}
+        if pending.isEmpty{return}
+        reads.async{
+            var values=[String:Int]()
+            for name in pending{values[name]=try? Catalog(name).totalEntries()}
+            let result=values
+            DispatchQueue.main.async{
+                self.counts.merge(result){_,n in n}
+                self.emit("sourceCounts",["counts":self.sources.reduce(into:[String:Int]()){r,s in r[s.id]=self.counts[s.catalog ?? ""] ?? s.playlist.items.count}])
+            }
+        }
+    }
+    var accent:String{defaults.string(forKey:"relayAccent") ?? "#79baff"}
+    func tintLogo(){
+        guard let n=Int(accent.dropFirst(),radix:16) else{return}
+        let color=NSColor(srgbRed:CGFloat((n>>16)&255)/255,green:CGFloat((n>>8)&255)/255,blue:CGFloat(n&255)/255,alpha:1)
+        if accent.lowercased()=="#79baff"{NSApp.applicationIconImage=nil;return}
+        NSApp.applicationIconImage=NSImage(size:NSSize(width:512,height:512),flipped:false){r in
+            let ctx=NSGraphicsContext.current!.cgContext
+            ctx.scaleBy(x:r.width/100,y:r.height/100)
+            NSColor(srgbRed:0.08,green:0.11,blue:0.16,alpha:1).setFill()
+            NSBezierPath(roundedRect:NSRect(x:5,y:5,width:90,height:90),xRadius:21,yRadius:21).fill()
+            color.setFill()
+            for (y,w) in [(66,52),(45,32),(24,20)]{
+                NSBezierPath(roundedRect:NSRect(x:23,y:y,width:w,height:10),xRadius:4,yRadius:4).fill()
+            }
+            NSColor.white.setFill()
+            let p=NSBezierPath();p.move(to:NSPoint(x:62,y:26));p.line(to:NSPoint(x:82,y:39));p.line(to:NSPoint(x:62,y:52));p.close();p.fill()
+            return true
+        }
+    }
+    let downloadFolder=FileManager.default.urls(for:.downloadsDirectory,in:.userDomainMask)[0].appendingPathComponent("Relay",isDirectory:true)
+    func showDownloads(){
+        emit("downloadState",["jobs":jobs.map{$0.info}])
+    }
+    func beginDownload(_ i:MediaItem,_ u:URL){
+        guard i.kind=="movie" || i.kind=="series",["http","https","file"].contains(u.scheme?.lowercased() ?? "") else{notice("Downloads require a movie or episode with an HTTP, HTTPS or file URL.");return}
+        if jobs.contains(where:{$0.url==u && $0.running}){notice("Already downloading");return}
+        let job=MovieDownload(i,u,downloadFolder)
+        job.paced = !defaults.bool(forKey:"fastDownloads") && !u.isFileURL
+        if jobs.contains(where:{$0.running && ($0.paced || job.paced) && !$0.url.isFileURL && !u.isFileURL}) {
+            notice("Wait for the current download to finish before starting another in playback-speed mode.")
+            return
+        }
+        job.changed={ [weak self,weak job] in
+            self?.showDownloads()
+            if let job,job.finished != nil{self?.notice("Saved to Downloads/Relay · "+job.title)}
+            else if let job,!job.running && !job.stopped{self?.notice(job.message)}
+        }
+        jobs.insert(job,at:0);showDownloads();job.start()
+    }
+    func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply{
+        guard jobs.contains(where:{$0.running}) else{schedule.prepareToQuit();return Recordings.shared.finishForQuit()}
+        let alert=NSAlert()
+        alert.messageText="Downloads are still running"
+        alert.informativeText="Quitting Relay will cancel unfinished downloads."
+        alert.addButton(withTitle:"Keep downloading")
+        alert.addButton(withTitle:"Cancel downloads and quit")
+        if alert.runModal() == .alertFirstButtonReturn{window.makeKeyAndOrderFront(nil);return .terminateCancel}
+        for job in jobs where job.running{job.cancel();try? fm.removeItem(at:job.scratch)}
+        schedule.prepareToQuit()
+        return Recordings.shared.finishForQuit()
+    }
+    var busy=Set<String>()
+    var retry=[String:Date]()
+    var revision=0
+    var guideParams=[String:String]()
+    var filter=[String:String]()
+    var showing=""
+    let reads=DispatchQueue(label:"Relay.playlist.pages",qos:.userInitiated)
+    let defaults=UserDefaults.standard
+    var current:String {get {defaults.string(forKey:"active") ?? ""} set {defaults.set(newValue,forKey:"active")}}
+    var hours:Int {get {defaults.integer(forKey:"hours")} set {defaults.set(newValue,forKey:"hours")}}
+    func applicationDidFinishLaunching(_ notification:Notification){
+        WatchHistory.shared.changed={ [weak self] in self?.sendHistory() }
+        schedule.source = { [weak self] id in self?.sources.first { $0.id == id } }
+        schedule.changed = { [weak self] in self?.sendRecordings() }
+        schedule.notice = { [weak self] in self?.notice($0) }
+        Recordings.shared.changed={ [weak self] in self?.sendRecordings() }
+        Recordings.shared.notice={ [weak self] message in self?.notice(message) }
+        tintLogo()
+        let menu=NSMenu()
+        for (name,items) in [("Relay",[("Quit Relay","terminate:","q")]),("Edit",[("Undo","undo:","z"),("Cut","cut:","x"),("Copy","copy:","c"),("Paste","paste:","v"),("Select All","selectAll:","a")]),("Window",[("Close","performClose:","w"),("Minimize","performMiniaturize:","m"),("Full Screen","toggleFullScreen:","f")])] {
+            let sub=NSMenu(title:name);menu.addItem(withTitle:name,action:nil,keyEquivalent:"").submenu=sub
+            for (title,action,key) in items {
+                let item=sub.addItem(withTitle:title,action:Selector(action),keyEquivalent:key)
+                if key=="f" {item.keyEquivalentModifierMask=[.control,.command]}
+            }
+        }
+        NSApp.mainMenu=menu
+        let c=WKWebViewConfiguration()
+        c.userContentController.add(self,name:"relay")
+        web=WKWebView(frame:.zero,configuration:c)
+        web.navigationDelegate=self
+        window=RelayWindow(contentRect:NSRect(x:0,y:0,width:1180,height:760),styleMask:[.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView],backing:.buffered,defer:false)
+        window.minSize=NSSize(width:900,height:600); window.title=""
+        window.isReleasedWhenClosed = false
+        window.delegate=self
+        window.tabbingMode = .disallowed
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent=true
+        window.titlebarSeparatorStyle = .none
+        window.backgroundColor=NSColor(srgbRed:17/255,green:20/255,blue:25/255,alpha:1)
+        web.setValue(false,forKey:"drawsBackground")
+        window.appearance=NSAppearance(named:.darkAqua)
+        // Keep AppKit traffic lights, centered in the same row as navigation.
+        let frame=NSView()
+        window.contentView=frame
+        web.frame=frame.bounds;web.autoresizingMask=[.width,.height];frame.addSubview(web)
+        let strip=WindowGrip(frame:NSRect(x:0,y:frame.bounds.height-64,width:frame.bounds.width,height:64))
+        strip.autoresizingMask=[.minYMargin,.width];frame.addSubview(strip)
+        windowGrip=strip
+        strip.layoutChanged={ [weak self] compact in
+            self?.emit("setWindowLayout",["compact":compact])
+        }
+        strip.install(in:window)
+        window.acceptsMouseMovedEvents=true
+        window.center();window.setFrameAutosaveName("RelayMain");window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps:true)
+        web.loadHTMLString(try! String(contentsOf:Bundle.main.url(forResource:"index",withExtension:"html")!,encoding:.utf8),baseURL:nil)
+    }
+    // The recording schedule belongs to the app, independent of window visibility.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard let window else { return true }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        sendRecordings()
+        showDownloads()
+        return false
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        web.loadHTMLString(try! String(contentsOf:Bundle.main.url(forResource:"index",withExtension:"html")!,encoding:.utf8),baseURL:nil)
+    }
+    var started = false
+    func webView(_ webView:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void){
+        decisionHandler(action.request.url?.scheme=="about" ? .allow:.cancel)
+    }
+    func emit(_ name:String,_ args:[String:Any]=[:]){
+        web.callAsyncJavaScript("window."+name+"(payload)",arguments:["payload":args],in:nil,in:.page){ result in
+            if case .failure(let e)=result { NSLog("Relay UI %@",e.localizedDescription) }
+        }
+    }
+    func notice(_ msg:String){emit("notice",["message":msg])}
+    private var posterCache=[String:PosterIndex]()
+    private var posterAttempts=[String:Date]()
+    private func loadPosters(_ source:Source,_ key:String,_ endpoint:URL) {
+        guard posterCache[key]==nil,Date().timeIntervalSince(posterAttempts[key] ?? .distantPast)>300 else{return}
+        posterAttempts[key]=Date()
+        let file=root.appendingPathComponent(key+".posters")
+        let id=source.id
+        Task { @MainActor in
+            let index=await Task.detached(priority:.utility){ ()->PosterIndex? in
+                if let stamp=try? file.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate,
+                   Date().timeIntervalSince(stamp)<86400,
+                   let bytes=try? Data(contentsOf:file),let cached=try? JSONDecoder().decode(PosterIndex.self,from:bytes){return cached}
+                if let rows=try? await SeriesPosters.fetch(endpoint),!rows.isEmpty {
+                    await VODDescriptions.shared.indexSeries(rows,source:source.url)
+                    return PosterIndex(rows)
+                }
+                if let bytes=try? Data(contentsOf:file){return try? JSONDecoder().decode(PosterIndex.self,from:bytes)}
+                return nil
+            }.value
+            guard let index, sources.contains(where:{$0.id==id && ($0.catalog ?? $0.id)==key}) else{return}
+            posterCache[key]=index
+            if current==id {state()}
+            if !fm.fileExists(atPath:file.path) || ((try? file.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate).map{Date().timeIntervalSince($0)>=86400} ?? true){
+                try? JSONEncoder().encode(index).write(to:file,options:.atomic)
+            }
+        }
+    }
+    func state(_ reload:Bool=true){
+        if !sources.contains(where:{$0.id==current}) {current=sources.first?.id ?? ""}
+        let list:[[String:Any]]=sources.map{ s in
+            var row:[String:Any]=["id":s.id,"name":s.name,"direct":s.direct==true,"automaticGuide":s.epg.isEmpty && !s.guideLinks.isEmpty,"hasGuide":!s.guideLinks.isEmpty]
+            if let updated=s.updated{row["updated"]=updated.timeIntervalSince1970*1000}
+            if let synced=s.synced{row["synced"]=synced.timeIntervalSince1970*1000}
+            if let key=s.catalog{row["count"]=counts[key]}else{row["count"]=s.playlist.items.count}
+            return row
+        }
+        emit("setStatus",["sources":list,"accent":accent,"active":current,"view":defaults.string(forKey:"guideView") ?? "grid","hours":hours,"timeShiftMinutes":LiveTimeShift.minutes,"timeShiftDurations":LiveTimeShift.durations,"fastDownloads":defaults.bool(forKey:"fastDownloads"),"busy":Array(busy)])
+        if reload {
+            revision += 1
+            let request=revision
+            if let s=sources.first(where:{$0.id==current}) {
+                let key=current
+                if showing != key {filter=[:];showing=key}
+                let stars=defaults.stringArray(forKey:"stars."+key) ?? []
+                let showStars=stars.compactMap{entry->String? in
+                    guard entry.hasPrefix("E:"),let values=try? JSONDecoder().decode([String].self,from:Data(entry.dropFirst(2).utf8)),let title=values.first else{return nil}
+                    return "S:"+title
+                }
+                let params=filter.merging(["favorites":String(decoding:(try? encode(stars+showStars)) ?? Data(),as:UTF8.self)]){_,b in b}
+                guideParams=params
+                let posterKey=s.catalog ?? s.id
+                let endpoint=SeriesPosters.endpoint(s.url)
+                let posters=posterCache[posterKey]
+                if let endpoint,params["kind"]=="series" || params["kind"]==nil && s.catalog==nil && s.playlist.items.contains(where:{$0.kind=="series"}){
+                    loadPosters(s,posterKey,endpoint)
+                }
+                reads.async {
+                  do {
+                    struct ViewData:Encodable {
+                        var name:String,url:String,epg:String,header:String
+                        var sourceText:String?
+                        var page:CatalogPage?,direct:Bool?,automaticGuide:Bool?
+                        var favorites:[String]?
+                        var updated:Date?,synced:Date?
+                        var items:[MediaItem]
+                        var schedules:[String:[Programme]]
+                        var logos:[String:String]
+                    }
+                    var v=ViewData(name:s.name,url:s.url,epg:s.epg,header:s.playlist.header,sourceText:s.playlist.sourceText,updated:s.updated,synced:s.synced,items:s.playlist.items,schedules:[:],logos:[:])
+                    v.favorites=stars
+                    v.direct=s.direct
+                    v.automaticGuide=s.epg.isEmpty && !s.guideLinks.isEmpty
+                    if let catalog=s.catalog {
+                        var page=try Catalog(catalog).page(params)
+                        v.items=page.items;page.items=[];v.page=page
+                    }
+                    if v.items.first?.kind=="series",let endpoint,params["kind"]==nil,posters==nil {
+                        DispatchQueue.main.async {self.loadPosters(s,posterKey,endpoint)}
+                    }
+                    for n in v.items.indices where v.items[n].kind=="series" {
+                        let i=v.items[n]
+                        if let cover=posters?.cover(for:i) {v.items[n].seriesPoster=cover}
+                        else if endpoint != nil && i.seriesPoster==nil {v.items[n].seriesPoster=""}
+                    }
+                    for i in v.items where i.kind=="live" {
+                        v.schedules[i.id]=s.guide.schedule(for:i)
+                        v.logos[i.id]=s.guide.logo(for:i)
+                    }
+                    let d=try encode(v)
+                    let json=String(decoding:d,as:UTF8.self)
+                    DispatchQueue.main.async { if self.current==key && request==self.revision { self.emit("library",["json":json,"id":key,"revision":String(request)]) } }
+                  }catch{DispatchQueue.main.async {if request==self.revision{self.notice(error.localizedDescription)}}}
+                }
+            } else {showing="";filter=[:];emit("library")}
+        }
+    }
+    func update(_ source:Source,_ playlist:Bool,_ select:Bool=false){
+        let key=source.id
+        guard busy.insert(key).inserted else {return}
+        retry[key]=Date();state(false)
+        Task { @MainActor in
+            defer {busy.remove(key);state(false)}
+            do {
+                let old=sources.first{$0.id==key}?.catalog
+                let (s,message)=try await refresh(source,playlist:playlist){n in
+                    DispatchQueue.main.async{self.emit("progress",["count":n,"key":key])}
+                }
+                do {
+                try await Task.detached {
+                    try encode(s).write(to:path(key),options:.atomic)
+                }.value
+                } catch {if s.catalog != old {removeCatalog(s.catalog)};throw error}
+                if old != s.catalog {removeCatalog(old);posterCache[old ?? key]=nil;posterAttempts[old ?? key]=nil}
+                if let idx=sources.firstIndex(where:{$0.id==key}) {sources[idx]=s} else {sources.append(s)}
+                if select {current=key;filter=[:];emit("saved")}
+                if old != s.catalog{updateCounts()}
+                state(key==current);notice(s.name+" · "+message)
+            } catch {notice(source.name+" · "+error.localizedDescription)}
+        }
+    }
+    func automatic(_ opening:Bool){
+        for s in sources where !s.guideLinks.isEmpty {
+            if (opening && (hours==0 || s.synced==nil)) || (hours>0 && Date().timeIntervalSince(s.synced ?? .distantPast)>=Double(hours)*3600 && Date().timeIntervalSince(retry[s.id] ?? .distantPast)>600) {update(s,false)}
+        }
+    }
+    func userContentController(_ controller:WKUserContentController,didReceive m:WKScriptMessage){
+        guard m.frameInfo.isMainFrame,let a=m.body as? [String:String],let op=a["op"] else{return}
+        let key=a["id"] ?? current
+        let src=sources.first{$0.id==key}
+        switch op {
+        case "grip":
+            (window as? RelayWindow)?.dragRegions=(a["ranges"] ?? "").split(separator:",").compactMap{part in
+                let pair=part.split(separator:":").compactMap{Double($0)}
+                guard pair.count==2,pair[0]<pair[1] else{return nil}
+                return CGFloat(pair[0])...CGFloat(pair[1])
+            }
+        case "accent":
+            guard let value=a["value"],value.first=="#",value.count==7,value.dropFirst().allSatisfy({$0.isHexDigit}) else{return}
+            defaults.set(value,forKey:"relayAccent");tintLogo()
+        case "editSource":
+            if let s=src{emit("editSource",["id":s.id,"url":s.url,"epg":s.epg,"name":s.name,"direct":s.direct==true])}
+        case "description":
+            guard let s=src,let id=a["item"],let token=a["token"] else{return}
+            var item=s.playlist.items.first{$0.id==id}
+            if let catalog=s.catalog{item=try? Catalog(catalog).item(id)}
+            guard let item else{emit("descriptionReady",["token":token,"text":""]);return}
+            Task { @MainActor in
+                let text=await VODDescriptions.shared.description(for:item,source:s.url,show:a["show"]=="true")
+                self.emit("descriptionReady",["token":token,"text":text])
+            }
+        case "scheduleRecording":
+            if let src, let item=a["item"], let start=Double(a["start"] ?? "") {
+                schedule.add(src,item:item,milliseconds:start)
+            }
+        case "cancelSchedule":
+            if let id=a["plan"] { schedule.cancel(id) }
+        case "playRecording","exportRecording","stopRecording","deleteRecording":
+            Recordings.shared.handle(op,a["recording"] ?? "",export:beginDownload)
+        case "recordings":sendRecordings()
+        case "ready":
+            emit("setWindowLayout",["compact":windowGrip?.compact ?? false])
+            sendHistory();sendRecordings()
+            if started {state();return}
+            started=true
+            try? fm.createDirectory(at:root,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+            let dec=JSONDecoder(); dec.dateDecodingStrategy = .millisecondsSince1970
+            for file in (try? fm.contentsOfDirectory(at:root,includingPropertiesForKeys:nil)) ?? [] where file.pathExtension=="json" {
+                do {sources.append(try dec.decode(Source.self,from:Data(contentsOf:file)))} catch {notice("A saved playlist could not be read.")}
+            }
+            sources.sort{$0.name<$1.name};schedule.activate();state();updateCounts();automatic(true)
+            Timer.scheduledTimer(withTimeInterval:60,repeats:true){_ in self.automatic(false)}
+        case "choose":current=key;state()
+        case "view": defaults.set(a["value"]=="list" ? "list":"grid",forKey:"guideView");state(false)
+        case "timeShift":
+            if let minutes = Int(a["value"] ?? "") { LiveTimeShift.minutes = minutes }
+            state(false)
+        case "speed":defaults.set(a["value"]=="fast",forKey:"fastDownloads");state(false)
+        case "hours":hours=Int(a["value"] ?? "") ?? 0;state(false);automatic(false)
+        case "file":
+            let p=NSOpenPanel();p.canChooseDirectories=false
+            if p.runModal() == .OK,let url=p.url {emit("picked",["field":a["field"] ?? "url","url":url.absoluteString])}
+        case "save":
+            var s=Source(name:a["name"] ?? "",url:a["url"] ?? "",epg:a["epg"] ?? "")
+            s.direct=a["direct"]=="true"
+            if let old=src {
+                s.id=old.id
+                if old.url==s.url && old.epg==s.epg {s.guide=old.guide;s.synced=old.synced}
+            }
+            update(s,true,true)
+        case "remove":
+            if let s=src,!busy.contains(key) {
+                do {try fm.removeItem(at:path(key)); removeCatalog(s.catalog);posterCache[s.catalog ?? key]=nil;posterAttempts[s.catalog ?? key]=nil;try? fm.removeItem(at:root.appendingPathComponent(key+".posters")); defaults.removeObject(forKey:"stars."+s.id);sources.removeAll{$0.id==s.id};WatchHistory.shared.removeSource(key);schedule.removePlaylist(key);state();emit("saved")} catch {notice(error.localizedDescription)}
+            }
+        case "sync","reload": if let s=src {update(s,op=="sync")}
+        case "favorite":
+            guard src != nil,let value=a["value"] else{return}
+            var stars=Set(defaults.stringArray(forKey:"stars."+key) ?? [])
+            if a["enabled"]=="true"{stars.insert(value)}else{stars.remove(value)}
+            defaults.set(Array(stars),forKey:"stars."+key)
+        case "channels":
+            guard key==current,let source=src,let catalog=source.catalog,
+                  let token=a["revision"],token==String(revision),let offset=a["offset"] else{return}
+            var params=guideParams
+            params["kind"]="live";params["offset"]=offset
+            let query=params
+            reads.async {
+                do {
+                    struct Batch:Encodable {
+                        var items:[MediaItem]
+                        var schedules=[String:[Programme]]()
+                        var logos=[String:String]()
+                    }
+                    let page=try Catalog(catalog).page(query)
+                    guard String(page.offset)==offset,!page.items.isEmpty else{throw Failure("Channel list changed. Reload the guide.")}
+                    var batch=Batch(items:page.items)
+                    for i in page.items {
+                        batch.schedules[i.id]=source.guide.schedule(for:i)
+                        batch.logos[i.id]=source.guide.logo(for:i)
+                    }
+                    let json=String(decoding:try encode(batch),as:UTF8.self)
+                    DispatchQueue.main.async {
+                        if token==String(self.revision){self.emit("channels",["revision":token,"offset":offset,"json":json])}
+                    }
+                }catch{DispatchQueue.main.async {
+                    if token==String(self.revision){self.emit("channels",["revision":token,"offset":offset])}
+                }}
+            }
+        case "page":
+            if key==current,src?.catalog != nil {filter=a;state()}
+        case "episodes":
+            guard let catalog=src?.catalog else{return}
+            reads.async {
+                do {
+                    let entries=try Catalog(catalog).episodes(a["show"] ?? "",a["group"] ?? "")
+                    let d=try encode(entries)
+                    DispatchQueue.main.async{if self.current==key {self.emit("episodesReady",["json":String(decoding:d,as:UTF8.self),"index":a["index"] ?? "0"])}}
+                }catch{DispatchQueue.main.async{self.notice(error.localizedDescription)}}
+            }
+        case "raw":
+            guard let catalog=src?.catalog else{
+                if let s=src{
+                    let text=s.playlist.sourceText ?? ([s.playlist.header]+s.playlist.items.map{$0.raw}).joined(separator:"\n")
+                    emit("rawPage",["text":text,"offset":0,"length":text.utf8.count])
+                }
+                return
+            }
+            let offset=max(0,UInt64(a["offset"] ?? "") ?? 0)
+            do {
+                let h=try FileHandle(forReadingFrom:root.appendingPathComponent(catalog+".source"))
+                defer {try? h.close()}
+                let length=try h.seekToEnd()
+                try h.seek(toOffset:offset)
+                let chunk=try h.read(upToCount:131072) ?? Data()
+                emit("rawPage",["text":String(data:chunk,encoding:.utf8) ?? String(decoding:chunk,as:UTF8.self),"offset":offset,"length":length])
+            }catch{notice(error.localizedDescription)}
+        case "downloads":showDownloads()
+        case "folder":
+            do {try fm.createDirectory(at:downloadFolder,withIntermediateDirectories:true);NSWorkspace.shared.open(downloadFolder)}
+            catch {notice("Cannot open the Downloads folder.")}
+        case "reveal":
+            if let dest=jobs.first(where:{$0.id==a["job"]})?.finished {
+                NSWorkspace.shared.activateFileViewerSelecting([dest])
+            }
+        case "cancelDownload":jobs.first(where:{$0.id==a["job"]})?.cancel()
+        case "play","download","resume":
+            guard let s=src else{return}
+            let itemID=a["item"] ?? ""
+            let saved=op=="resume" ? WatchHistory.shared.item(a["history"] ?? "",source:key):nil
+            reads.async{
+                var playable:MediaItem?
+                if let catalog=s.catalog,let db=try? Catalog(catalog) {
+                    if let saved{playable=try? db.currentItem(for:saved)}
+                    else{playable=try? db.item(itemID)}
+                }else if let saved{playable=s.playlist.items.first{$0.watchIdentity==saved.watchIdentity}}
+                else{playable=s.playlist.items.first{$0.id==itemID}}
+                let match=playable
+                let upcoming = op == "download" ? [] : match.map { s.remainingEpisodes(after:$0) } ?? []
+                DispatchQueue.main.async{
+                    guard self.sources.contains(where:{$0.id==key && $0.catalog==s.catalog}) else{return}
+                    guard var i=match,let u=URL(string:i.url),streamSchemes.contains(u.scheme?.lowercased() ?? ""),
+                       !u.isFileURL || s.url.hasPrefix("file:") else{
+                        self.notice(saved==nil ? "This stream address is unsupported.":"This title is no longer available in the playlist.");return
+                    }
+                    if i.kind=="series",let poster=self.posterCache[s.catalog ?? key]?.cover(for:i){i.seriesPoster=poster}
+                    if i.kind=="live",i.logo.isEmpty{i.logo=s.guide.logo(for:i)}
+                    if op=="download"{self.beginDownload(i,u)}
+                    else{playMedia(u,title:i.title,metadata:i.metadata,live:i.kind=="live",ticket:WatchTicket(key,i,restart:a["restart"]=="true"),upcoming:upcoming)}
+                }
+            }
+        default:break
+        }
+    }
+}
+let app=NSApplication.shared
+let relay=Relay()
+app.setActivationPolicy(.regular)
+app.delegate=relay
+app.run()
