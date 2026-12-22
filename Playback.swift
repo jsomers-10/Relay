@@ -109,6 +109,58 @@ private final class PlaybackSlider: NSSlider {
     }
 }
 
+// Inspect the source independently of the player's volume and mute settings.
+// Only trust a complete decode of every audio track through EOF.
+private final class EpisodeSilenceCheck {
+    private let process = Process()
+    private(set) var silent = false
+
+    init(url: URL, metadata: [String:String], position: Int64, duration: Int64) {
+        let tool = MovieDownload(MediaItem(title:"Episode", metadata:metadata), url, FileManager.default.temporaryDirectory)
+        guard let ffmpeg = tool.ffmpeg else { return }
+        var args = ["-nostdin", "-nostats", "-hide_banner", "-xerror"]
+        if !url.isFileURL {
+            guard ["http","https"].contains(url.scheme?.lowercased() ?? "") else { return }
+            args += ["-protocol_whitelist","http,https,tcp,tls,crypto,httpproxy",
+                     "-rw_timeout","6000000","-user_agent",tool.agent]
+            if let ref = tool.referrer { args += ["-referer",ref] }
+        }
+        // VLC's last timestamp can lag the last frame slightly. This half
+        // second has already played before we start checking.
+        let start = position + 500
+        let expected = (duration - start) * 48
+        args += ["-ss",String(Double(start)/1000),"-i",url.isFileURL ? url.path : url.absoluteString,
+                 "-map","0:a","-af","aresample=48000,astats=measure_perchannel=none:measure_overall=Peak_level+Number_of_samples",
+                 "-f","null","-"]
+        let pipe = Pipe()
+        process.executableURL = ffmpeg
+        process.arguments = args
+        process.standardError = pipe
+        process.standardOutput = FileHandle.nullDevice
+        do { try process.run() } catch { return }
+        DispatchQueue.main.asyncAfter(deadline:.now()+20) { [weak self] in self?.cancel() }
+        DispatchQueue.global(qos:.utility).async { [weak self, process] in
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else { return }
+            let lines = String(decoding:data, as:UTF8.self).split(separator:"\n").filter { $0.hasPrefix("[Parsed_astats_") }
+            let peaks = lines.filter { $0.contains("Peak level dB:") }
+            let samples = lines.filter { $0.contains("Number of samples:") }
+            guard !peaks.isEmpty, peaks.count == samples.count,
+                  peaks.allSatisfy({ $0.hasSuffix("Peak level dB: -inf") }),
+                  samples.allSatisfy({ line in
+                      guard let value = line.split(separator:" ").last, let count = Int64(value) else { return false }
+                      return count >= expected - 4800 && count <= expected + 4800
+                  }) else { return }
+            DispatchQueue.main.async { [weak self] in self?.silent = true }
+        }
+    }
+
+    func cancel() {
+        if process.isRunning { process.terminate() }
+    }
+}
+
 private final class TVWindow: NSWindowController, NSWindowDelegate {
     var url: URL, metadata: [String:String]
     var upcoming: ArraySlice<MediaItem> = []
@@ -476,7 +528,15 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         seek.doubleValue = target * 1000
         scrub()
     }
-    private var lastPicture: (video: Int32, audio: Int32, position: Int64, since: Double)?
+    private var lastPicture: (video: Int32, audio: Int32, position: Int64, since: Double)? {
+        didSet {
+            if lastPicture?.position != oldValue?.position || lastPicture?.video != oldValue?.video {
+                silenceCheck?.cancel()
+                silenceCheck = nil
+            }
+        }
+    }
+    private var silenceCheck: EpisodeSilenceCheck?
 
     // Some episode containers keep audio packets going well after the last
     // video frame. VLC's video clock freezes there. Only advance if audio
@@ -496,7 +556,11 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             return false
         }
         lastPicture?.audio = counts.audio
-        return CACurrentMediaTime() - last.since >= 3
+        let elapsed = CACurrentMediaTime() - last.since
+        if elapsed >= 1, remaining > 3000, silenceCheck == nil {
+            silenceCheck = EpisodeSilenceCheck(url:url, metadata:metadata, position:position, duration:duration)
+        }
+        return elapsed >= 3 && silenceCheck?.silent == true
     }
 
     func checkpoint(closing:Bool=false) {
@@ -750,6 +814,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func releasePlayer(_ completion: @escaping () -> Void) {
+        lastPicture = nil
         NotificationCenter.default.removeObserver(self,name:AVPlayerItem.didPlayToEndTimeNotification,object:nil)
         NotificationCenter.default.removeObserver(self,name:AVPlayerItem.timeJumpedNotification,object:nil)
         observation = nil
