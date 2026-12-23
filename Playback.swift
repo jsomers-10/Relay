@@ -68,11 +68,12 @@ private struct VLC {
 
 private var activeTV: TVWindow?
 func saveCurrentPlayback(){activeTV?.checkpoint(closing:true);activeTV?.timeShift?.stop()}
-func playMedia(_ url: URL, title: String, metadata: [String:String], live:Bool = false, ticket:WatchTicket?=nil, upcoming:ArraySlice<MediaItem> = []) {
+func playMedia(_ url: URL, title: String, metadata: [String:String], live:Bool = false, ticket:WatchTicket?=nil, upcoming:ArraySlice<MediaItem> = [], comparison:MediaItem? = nil) {
     activeTV?.window?.close()
     let tv = TVWindow(url, title, metadata,live)
     tv.ticket=ticket
     tv.upcoming=upcoming
+    tv.comparison=comparison
     activeTV = tv
     tv.showWindow(nil)
     tv.window?.makeKeyAndOrderFront(nil)
@@ -161,6 +162,19 @@ private final class EpisodeSilenceCheck {
     }
 }
 
+private final class FloatingSurface:NSView {
+    var activity:(()->Void)?
+    override func acceptsFirstMouse(for event:NSEvent?) -> Bool { true }
+    override func mouseDown(with event:NSEvent) { window?.performDrag(with:event) }
+    override func mouseMoved(with event:NSEvent) { activity?() }
+    override func mouseEntered(with event:NSEvent) { activity?() }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach { removeTrackingArea($0) }
+        addTrackingArea(NSTrackingArea(rect:.zero,options:[.activeAlways,.mouseMoved,.mouseEnteredAndExited,.inVisibleRect],owner:self,userInfo:nil))
+    }
+}
+
 private final class TVWindow: NSWindowController, NSWindowDelegate {
     var url: URL, metadata: [String:String]
     var upcoming: ArraySlice<MediaItem> = []
@@ -235,8 +249,219 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             applyOpacity(fadeFrom+(fadeTo-fadeFrom)*ease)
         }
     }
+    // Keep the same VLC drawable or AVPlayer, including the live buffer,
+    // while the player moves between its normal and floating frames.
+    let pip = NSButton()
+    private let floatingSurface = FloatingSurface()
+    private var normalFrame:NSRect?
+    private var compactHidden:[NSView] = []
+    private var pipAfterExit = false
+    private var restoreFullScreen = false
+
+    @objc func togglePiP() {
+        guard let w = window, !pipAfterExit else{return}
+        if w.styleMask.contains(.fullScreen) {
+            pipAfterExit = true
+            restoreFullScreen = true
+            w.toggleFullScreen(nil)
+            return
+        }
+        if let frame = normalFrame {
+            normalFrame = nil
+            w.level = .normal
+            w.collectionBehavior = [.fullScreenPrimary]
+            floatingSurface.removeFromSuperview()
+            w.resizeIncrements = NSSize(width:1,height:1)
+            w.contentMinSize = NSSize(width:live ? 740:560,height:320)
+            w.setFrame(frame,display:true)
+            compactHidden.forEach { $0.isHidden = false }
+            compactHidden.removeAll()
+            controls.spacing = 12
+            if restoreFullScreen {
+                restoreFullScreen = false
+                w.toggleFullScreen(nil)
+            }
+        } else {
+            normalFrame = w.frame
+            let visible = w.screen?.visibleFrame ?? w.frame
+            compactHidden = controls.arrangedSubviews.filter {
+                ![toggle,seek,pip,captions.button,record].contains($0) && !$0.isHidden
+            }
+            compactHidden.forEach { $0.isHidden = true }
+            controls.spacing = 8
+            w.contentMinSize = NSSize(width:336,height:189)
+            w.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary]
+            w.level = .floating
+            if let host = w.contentView {
+                floatingSurface.frame = host.bounds
+                floatingSurface.autoresizingMask = [.width,.height]
+                floatingSurface.activity = { [weak self] in self?.mouseActivity() }
+                host.addSubview(floatingSurface,positioned:.above,relativeTo:screenView)
+            }
+            w.setFrame(NSRect(x:visible.maxX-448,y:visible.minY+16,width:432,height:243),display:true)
+            w.contentAspectRatio = NSSize(width:16,height:9)
+        }
+        let label = normalFrame == nil ? "Picture in Picture" : "Return to player"
+        pip.toolTip = label
+        pip.image = NSImage(systemSymbolName:normalFrame == nil ? "pip.enter":"pip.exit",accessibilityDescription:label)
+        pip.setAccessibilityLabel(label)
+        w.standardWindowButton(.zoomButton)?.isEnabled = normalFrame == nil
+        mouseActivity()
+    }
+
+    let introButton = NSButton()
+    let nextPanel = NSView()
+    let nextTime = NSTextField(labelWithString:"")
+    let nextTitle = NSTextField(labelWithString:"")
+    let nextArt = NSImageView()
+    let playNext = NSButton()
+    let cancelNext = NSButton()
+    private var artwork:URLSessionDataTask?
+    private var scan:IntroScan?
+    var comparison:MediaItem?
+    var intro:Range<Double>?
+    private var dismissed = false
+    private var silentDeadline:Double?
+    private var promptBottom:[NSLayoutConstraint] = []
+
+    private func installPrompts(_ host:NSView) {
+        func action(_ button:NSButton,_ title:String,_ symbol:String,_ selector:Selector) {
+            button.title = title
+            button.font = .systemFont(ofSize:13,weight:.semibold)
+            button.image = NSImage(systemSymbolName:symbol,accessibilityDescription:nil)
+            button.imageHugsTitle = true
+            button.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
+            button.isBordered = false
+            button.target = self
+            button.action = selector
+            button.contentTintColor = .white
+        }
+        action(introButton," Skip Intro","forward.end.fill",#selector(skipIntro))
+        action(playNext,"","play.fill",#selector(advanceNow))
+        action(cancelNext,"","xmark",#selector(cancelAutoplay))
+        for (button,label) in [(playNext,"Play next episode"),(cancelNext,"Cancel autoplay")] {
+            button.toolTip = label
+            button.setAccessibilityLabel(label)
+        }
+        for panel in [introButton,nextPanel] {
+            panel.translatesAutoresizingMaskIntoConstraints = false
+            panel.wantsLayer = true
+            panel.layer?.backgroundColor = NSColor(calibratedRed:0.065,green:0.075,blue:0.09,alpha:0.96).cgColor
+            panel.layer?.cornerRadius = 10
+            panel.layer?.borderColor = NSColor.white.withAlphaComponent(0.12).cgColor
+            panel.layer?.borderWidth = 1
+            host.addSubview(panel)
+            panel.isHidden = true
+            let bottom = panel.bottomAnchor.constraint(equalTo:controls.topAnchor,constant:-16)
+            promptBottom.append(bottom)
+            NSLayoutConstraint.activate([bottom,panel.trailingAnchor.constraint(equalTo:host.trailingAnchor,constant:-16)])
+        }
+        nextTime.font = .monospacedDigitSystemFont(ofSize:12,weight:.medium)
+        nextTime.textColor = .lightGray
+        nextTitle.font = .systemFont(ofSize:13,weight:.semibold)
+        nextTitle.textColor = .white
+        nextTitle.lineBreakMode = .byTruncatingTail
+        nextTitle.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
+        nextArt.imageScaling = .scaleProportionallyUpOrDown
+        nextArt.contentTintColor = playerAccent
+        for view in [nextArt,nextTime,nextTitle,playNext,cancelNext] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            nextPanel.addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            introButton.widthAnchor.constraint(equalToConstant:128),introButton.heightAnchor.constraint(equalToConstant:40),
+            nextPanel.widthAnchor.constraint(equalToConstant:304),nextPanel.heightAnchor.constraint(equalToConstant:76),
+            nextArt.leadingAnchor.constraint(equalTo:nextPanel.leadingAnchor,constant:12),
+            nextArt.centerYAnchor.constraint(equalTo:nextPanel.centerYAnchor),
+            nextArt.widthAnchor.constraint(equalToConstant:56),nextArt.heightAnchor.constraint(equalToConstant:56),
+            nextTime.leadingAnchor.constraint(equalTo:nextArt.trailingAnchor,constant:8),
+            nextTime.topAnchor.constraint(equalTo:nextPanel.topAnchor,constant:16),
+            nextTitle.leadingAnchor.constraint(equalTo:nextTime.leadingAnchor),
+            nextTitle.topAnchor.constraint(equalTo:nextTime.bottomAnchor,constant:4),
+            nextTitle.trailingAnchor.constraint(equalTo:playNext.leadingAnchor,constant:-4),
+            playNext.centerYAnchor.constraint(equalTo:nextPanel.centerYAnchor),
+            playNext.widthAnchor.constraint(equalToConstant:36),playNext.heightAnchor.constraint(equalToConstant:40),
+            playNext.trailingAnchor.constraint(equalTo:cancelNext.leadingAnchor),
+            cancelNext.centerYAnchor.constraint(equalTo:playNext.centerYAnchor),
+            cancelNext.trailingAnchor.constraint(equalTo:nextPanel.trailingAnchor,constant:-8),
+            cancelNext.widthAnchor.constraint(equalToConstant:32),cancelNext.heightAnchor.constraint(equalToConstant:40)
+        ])
+    }
+
+    private func prepareEpisode() {
+        guard let item = ticket?.item, item.kind == "series" else{return}
+        scan?.cancel()
+        scan = nil
+        intro = nil
+        silentDeadline = nil
+        dismissed = false
+        artwork?.cancel()
+        nextPanel.isHidden = true
+        introButton.isHidden = true
+        if let next = upcoming.first {
+            nextTitle.stringValue = next.title.isEmpty ? "S\(next.season) E\(next.episode)" : next.title
+            nextTitle.toolTip = nextTitle.stringValue
+            nextArt.image = NSImage(systemSymbolName:"tv",accessibilityDescription:nil)
+            if let link = [next.seriesPoster,item.seriesPoster,next.cover,next.logo].compactMap({$0}).compactMap({URL(string:$0)}).first(where:{["https","http"].contains($0.scheme)}) {
+                artwork = URLSession.shared.dataTask(with:link) { [weak self] data,_,_ in
+                    guard let data, data.count < 12000000 else{return}
+                    DispatchQueue.main.async {
+                        guard let self, self.upcoming.first?.id == next.id, let image = NSImage(data:data) else{return}
+                        self.nextArt.image = image
+                    }
+                }
+                artwork?.resume()
+            }
+        }
+    }
+
+    private func prompts(_ position:Int64,_ total:Int64,_ state:Int32,_ seekable:Bool) {
+        guard ticket?.item.kind == "series", !switchingEpisode else{return}
+        let seconds = Double(position)/1000
+        if seconds >= 150, scan != nil {
+            scan?.cancel()
+            scan = nil
+        }
+        if scan == nil, intro == nil, state == 3, seekable, seconds > 0.5, seconds < 150, total > 180000,
+           let item = ticket?.item, let other = comparison ?? upcoming.first {
+            let job = IntroScan()
+            scan = job
+            job.compare(item,with:other) { [weak self] range in self?.intro = range }
+        }
+        let active = (state == 3 || state == 4) && !captions.menuVisible
+        let lift = captions.panel.isHidden ? 16 : max(16,captions.panel.frame.maxY - 36)
+        for bottom in promptBottom { bottom.constant = -min(lift,max(16,screenView.bounds.height-136)) }
+        introButton.isHidden = !(active && seekable && intro?.contains(seconds) == true)
+        guard active, !dismissed, !upcoming.isEmpty, total > 0 else {nextPanel.isHidden = true;return}
+        let left = silentDeadline.map { max(0,$0-CACurrentMediaTime()) } ?? Double(total-position)/1000
+        nextPanel.isHidden = left > 15 || total < 30000
+        if !nextPanel.isHidden {
+            nextTime.stringValue = "Up Next  ·  \(max(1,Int(ceil(left))))s"
+        }
+    }
+
+    @objc func skipIntro() {
+        guard let intro, intro.contains(seek.doubleValue/1000), seek.isEnabled else{return}
+        seek.doubleValue = intro.upperBound*1000
+        scrub()
+        introButton.isHidden = true
+    }
+    @objc func advanceNow() { playbackEnded() }
+    @objc func cancelAutoplay() {
+        dismissed = true
+        silentDeadline = nil
+        nextPanel.isHidden = true
+    }
+
     func windowDidEnterFullScreen(_ notification:Notification){applyOpacity(controls.alphaValue)}
-    func windowDidExitFullScreen(_ notification:Notification){applyOpacity(controls.alphaValue)}
+    func windowDidExitFullScreen(_ notification:Notification){
+        applyOpacity(controls.alphaValue)
+        if pipAfterExit {
+            pipAfterExit = false
+            DispatchQueue.main.async { [weak self] in self?.togglePiP() }
+        }
+    }
+    func windowDidFailToExitFullScreen(_ window:NSWindow) { pipAfterExit = false; restoreFullScreen = false }
     func showOnMovement(){
         applyOpacity(0)
         window?.acceptsMouseMovedEvents=true
@@ -281,6 +506,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     }
     required init?(coder: NSCoder) { fatalError() }
     func start() {
+        prepareEpisode()
         let minutes = live ? LiveTimeShift.minutes : 0
         if minutes > 0 {
             let buffer=LiveTimeShift()
@@ -404,6 +630,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             if let p=self?.player,let v=VLC.shared{return Double(v.time(p))/1000}
             return self?.native?.currentTime().seconds ?? 0
         }
+        button(pip,"pip.enter","Picture in Picture",#selector(togglePiP))
         button(NSButton(),"arrow.up.left.and.arrow.down.right","Full screen",#selector(expand))
         NSLayoutConstraint.activate([
             screenView.topAnchor.constraint(equalTo:content.topAnchor),
@@ -416,6 +643,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             controls.heightAnchor.constraint(equalToConstant:48),
             volume.widthAnchor.constraint(equalToConstant:88)
         ])
+        installPrompts(content)
         showOnMovement()
         content.layoutSubtreeIfNeeded()
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
@@ -488,10 +716,13 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     private func playbackEnded() {
         guard !closed, !switchingEpisode, let completed = ticket else { return }
         completed.finish()
-        guard var next = upcoming.popFirst(), let link = URL(string:next.url) else { return }
+        guard !dismissed, var next = upcoming.popFirst(), let link = URL(string:next.url) else { return }
         if next.seriesPoster == nil { next.seriesPoster = completed.item.seriesPoster }
         lastPicture = nil
         switchingEpisode = true
+        nextPanel.isHidden = true
+        introButton.isHidden = true
+        scan?.cancel()
         status.stringValue = "Loading next episode…"
         seek.isEnabled = false
         pendingSeek = nil
@@ -507,6 +738,8 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             self.playing = false
             self.switchingEpisode = false
             self.seek.doubleValue = 0
+            self.comparison = self.upcoming.first?.season == next.season ? self.upcoming.first : completed.item
+            self.prepareEpisode()
             self.startDirect()
         }
     }
@@ -567,11 +800,13 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         guard let ticket else{return}
         if let p=player,let v=VLC.shared {
             let state=v.state(p)
-            if state != 3 { lastPicture = nil }
-            if !closing, state == 3, !upcoming.isEmpty, reachedVideoEnd(v,p) {
-                playbackEnded()
-                return
-            }
+            if state != 3 { lastPicture = nil; silentDeadline = nil }
+            if !closing, state == 3, !dismissed, !upcoming.isEmpty, reachedVideoEnd(v,p) {
+                let now = CACurrentMediaTime()
+                if let deadline = silentDeadline {
+                    if now >= deadline { playbackEnded(); return }
+                } else { silentDeadline = now + 5 }
+            } else { silentDeadline = nil }
             if state == 6 && playing {
                 if !closing { playbackEnded() }
                 else { ticket.finish() }
@@ -631,6 +866,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         }else{return}
         let position = Int64(displayedPosition(Double(actual)/1000) * 1000)
         let t = total > 0 ? min(total, position) : position
+        prompts(t,total,state,canSeek)
         seek.isEnabled = total > 0 && canSeek
         seek.maxValue = Double(max(1,total))
         seek.doubleValue = Double(t)
@@ -746,6 +982,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             }
             if native.rate==0{
                 if let duration=native.currentItem?.duration.seconds,duration.isFinite,native.currentTime().seconds>=duration-0.1{
+                    dismissed = false
                     ticket?.manualSeek();native.seek(to:.zero)
                 }
                 native.play()
@@ -753,7 +990,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             return
         }
         guard let p = player, let v = VLC.shared else {return}
-        if v.state(p) >= 5 { playMedia(url,title:window?.title ?? "",metadata:metadata,live:live,ticket:ticket.map{WatchTicket($0.source,$0.item)},upcoming:upcoming) }
+        if v.state(p) >= 5 { playMedia(url,title:window?.title ?? "",metadata:metadata,live:live,ticket:ticket.map{WatchTicket($0.source,$0.item)},upcoming:upcoming,comparison:comparison) }
         else { v.pause(p) }
     }
     @objc func expand() { window?.toggleFullScreen(nil) }
@@ -788,6 +1025,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             return
         }
         lastPicture = nil
+        silentDeadline = nil
         ticket?.manualSeek()
         let seconds = seek.doubleValue / 1000
         pendingSeek = (seconds, CACurrentMediaTime() + 2)
@@ -800,6 +1038,8 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     }
     func windowWillClose(_ notification: Notification) {
         closed=true
+        scan?.cancel()
+        artwork?.cancel()
         record.finish()
         timeShift?.stop();timeShift=nil
         checkpoint(closing:true)
