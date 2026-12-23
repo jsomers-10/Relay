@@ -394,6 +394,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
     private lazy var watchlist = Watchlist(folder:root)
     private var tmdb:TMDB?
     private let librarySearch = LibrarySearch()
+    private var peopleTask: Task<Void,Never>?
     private var searchTask: Task<Void,Never>?
     private var tmdbUnavailable = false
     private var readingKey = false
@@ -767,10 +768,10 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
         let src=sources.first{$0.id==key}
         switch op {
         case "searchPeople", "personProfile":
-            searchTask?.cancel()
+            peopleTask?.cancel()
             guard let token = a["token"], let client = tmdb else { return }
             let library = sources
-            searchTask = Task { @MainActor in
+            peopleTask = Task { @MainActor in
                 do {
                     var payload: [String:Any] = ["token":token]
                     if op == "searchPeople" {
@@ -791,7 +792,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                     self.emit("peopleResults",payload)
                 } catch {
                     if !Task.isCancelled {
-                        self.emit("peopleResults",["token":token,"error":"Couldn’t load TMDB details. Press Return to retry."])
+                        self.emit("peopleResults",["token":token,"error":"Couldn’t load TMDB details. Please try again."])
                     }
                 }
             }
