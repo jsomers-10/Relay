@@ -1,0 +1,263 @@
+import AppKit
+import AVKit
+
+// Each pane owns its decoder. Switching audio or resizing never retunes a stream.
+final class ChannelPane:NSView {
+    let item:MediaItem
+    private let ticket:WatchTicket
+    private let video = NSView()
+    private let speaker = NSButton()
+    private let remove = NSButton()
+    private let status = NSTextField(labelWithString:"Connecting…")
+    private let retry = NSButton(title:"Retry",target:nil,action:nil)
+    private let label:NSTextField
+    weak var owner:Multiview?
+    private(set) var player:Handle?
+    private(set) var native:AVPlayer?
+    private var started = Date()
+    private var connected = false
+    private(set) var audible = false
+
+    init(_ item:MediaItem,source:String) {
+        self.item = item
+        ticket = WatchTicket(source,item)
+        label = NSTextField(labelWithString:item.title)
+        super.init(frame:.zero)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor(calibratedWhite:0.09,alpha:1).cgColor
+        video.wantsLayer = true
+        video.layer?.backgroundColor = NSColor.black.cgColor
+        label.lineBreakMode = .byTruncatingTail
+        label.font = .systemFont(ofSize:13,weight:.medium)
+        label.toolTip = item.title
+        status.alignment = .center
+        status.textColor = .secondaryLabelColor
+        status.font = .systemFont(ofSize:13)
+        for view in [video,label,status,retry,speaker,remove] { addSubview(view) }
+        for b in [speaker,remove] {b.isBordered=false;b.target=self}
+        remove.image = NSImage(systemSymbolName:"xmark",accessibilityDescription:"Remove channel")
+        remove.toolTip = "Remove "+item.title
+        remove.action = #selector(removeChannel)
+        speaker.action = #selector(toggleAudio)
+        retry.target = self
+        retry.action = #selector(reconnect)
+        retry.isHidden = true
+    }
+    required init?(coder:NSCoder){fatalError()}
+    override func layout(){
+        super.layout()
+        let width=bounds.width
+        video.frame = NSRect(x:2,y:38,width:width-4,height:max(0,bounds.height-40))
+        speaker.frame = NSRect(x:4,y:3,width:32,height:32)
+        label.frame = NSRect(x:40,y:10,width:max(0,width-84),height:18)
+        remove.frame = NSRect(x:width-36,y:3,width:32,height:32)
+        status.frame = NSRect(x:8,y:video.frame.midY,width:width-16,height:20)
+        retry.frame = NSRect(x:width/2-44,y:video.frame.midY-36,width:88,height:32)
+    }
+    override func hitTest(_ point:NSPoint)->NSView? {
+        guard let hit=super.hitTest(point) else{return nil}
+        return [remove,speaker,retry].contains(hit) ? hit:self
+    }
+    override func mouseDown(with event:NSEvent){owner?.listen(to:self)}
+    @objc private func removeChannel(){owner?.remove(self)}
+    @objc private func toggleAudio(){owner?.listen(to:audible ? nil:self)}
+    @objc private func reconnect(){
+        retry.isHidden=true
+        status.stringValue="Reconnecting…"
+        stop { [weak self] in
+            if let self,self.owner != nil {self.start()}
+        }
+    }
+    func start(){
+        guard let url=URL(string:item.url) else{return}
+        started=Date()
+        connected=false
+        status.isHidden=false
+        status.stringValue="Connecting…"
+        if let vlc=VLC.shared,let p=vlc.makePlayer(url,item.metadata){
+            player=p
+            vlc.attach(p,Unmanaged.passUnretained(video).toOpaque())
+            applyAudio()
+            if vlc.play(p) != 0 {failed()}
+            applyAudio()
+        }else{
+            let av=AVPlayer(url:url)
+            native=av
+            let surface=AVPlayerView(frame:video.bounds)
+            surface.autoresizingMask=[.width,.height]
+            surface.controlsStyle = .none
+            surface.player=av
+            video.addSubview(surface)
+            applyAudio()
+            av.play()
+        }
+    }
+    func select(_ on:Bool){
+        audible=on
+        applyAudio()
+        let tip=on ? "Mute":"Listen to "+item.title
+        speaker.image=NSImage(systemSymbolName:on ? "speaker.wave.2.fill":"speaker.slash",accessibilityDescription:tip)
+        speaker.toolTip=tip
+        speaker.contentTintColor=on ? playerAccent:.secondaryLabelColor
+        layer?.borderWidth=on ? 2:0
+        layer?.borderColor=playerAccent.cgColor
+    }
+    private func applyAudio(){
+        let level=owner?.volume.floatValue ?? 0
+        if let p=player,let vlc=VLC.shared {
+            vlc.muteAudio(p,audible ? 0:1)
+            _=vlc.volume(p,audible ? Int32(level):0)
+        }
+        native?.isMuted = !audible
+        native?.volume = level/100
+    }
+    private func failed(){
+        status.isHidden=false
+        status.stringValue="Channel unavailable"
+        retry.isHidden=false
+    }
+    func check(){
+        let ready:Bool
+        if let p=player,let vlc=VLC.shared {
+            let state=vlc.state(p)
+            if state>=5 {failed();return}
+            ready=state==3 && (vlc.counters(p)?.video ?? 1)>0
+        }else if let av=native {
+            if av.currentItem?.status == .failed {failed();return}
+            ready=av.timeControlStatus == .playing
+        }else{return}
+        if ready {
+            status.isHidden=true
+            retry.isHidden=true
+            if !connected {
+                connected=true
+                applyAudio()
+                ticket.observe(0,duration:0,seekable:false){_ in}
+            }
+        }else if !connected && Date().timeIntervalSince(started)>18 {failed()}
+    }
+    func stop(_ done:(()->Void)?=nil){
+        native?.pause()
+        native?.replaceCurrentItem(with:nil)
+        native=nil
+        video.subviews.compactMap{$0 as? AVPlayerView}.forEach{$0.player=nil;$0.removeFromSuperview()}
+        guard let p=player,let vlc=VLC.shared else{done?();return}
+        player=nil
+        vlc.muteAudio(p,1)
+        let address=UInt(bitPattern:p)
+        // VLC synchronously detaches its drawable on the main thread.
+        DispatchQueue.global().async { [video] in
+            let handle=Handle(bitPattern:address)!
+            vlc.stop(handle)
+            vlc.release(handle)
+            DispatchQueue.main.async { _=video;done?() }
+        }
+    }
+}
+
+final class Multiview:NSWindowController, NSWindowDelegate {
+    static private(set) var current:Multiview?
+    private(set) var panes=[ChannelPane]()
+    private var timer:Timer?
+    let volume=NSSlider(value:80,minValue:0,maxValue:100,target:nil,action:nil)
+    private let hint=NSTextField(labelWithString:"Click a channel to listen")
+    private let full=NSButton()
+    private let mute=NSButton()
+    private weak var lastAudio:ChannelPane?
+
+    static func present(_ items:[MediaItem],source:String){
+        current?.close()
+        let controller=Multiview(items,source:source)
+        current=controller
+        controller.showWindow(nil)
+        controller.window?.makeKeyAndOrderFront(nil)
+        controller.arrange()
+        controller.listen(to:controller.panes.first)
+        controller.panes.forEach{$0.start()}
+        controller.timer=Timer.scheduledTimer(withTimeInterval:0.5,repeats:true){ [weak controller] _ in
+            controller?.panes.forEach{$0.check()}
+        }
+    }
+    init(_ items:[MediaItem],source:String){
+        let w=NSWindow(contentRect:NSMakeRect(0,0,1080,items.count==2 ? 392:720),styleMask:[.titled,.resizable,.closable,.miniaturizable],backing:.buffered,defer:false)
+        super.init(window:w)
+        w.isReleasedWhenClosed=false
+        w.delegate=self
+        w.title="Multiview"
+        w.titleVisibility = .hidden
+        w.titlebarAppearsTransparent=true
+        w.titlebarSeparatorStyle = .none
+        w.appearance=NSAppearance(named:.darkAqua)
+        w.backgroundColor=NSColor(calibratedWhite:0.055,alpha:1)
+        w.contentMinSize=NSSize(width:640,height:340)
+        w.collectionBehavior = .fullScreenPrimary
+        w.center()
+        volume.target=self
+        volume.action=#selector(adjust)
+        volume.trackFillColor=playerAccent
+        volume.setAccessibilityLabel("Multiview volume")
+        hint.textColor = .secondaryLabelColor
+        hint.font = .systemFont(ofSize:13)
+        for b in [mute,full]{b.target=self;b.isBordered=false}
+        full.image=NSImage(systemSymbolName:"arrow.up.left.and.arrow.down.right",accessibilityDescription:"Full screen")
+        full.toolTip="Full screen"
+        full.action=#selector(expand)
+        mute.action=#selector(toggleMute)
+        for control in [hint,volume,mute,full] {w.contentView?.addSubview(control)}
+        for item in items {
+            let pane=ChannelPane(item,source:source)
+            pane.owner=self
+            panes.append(pane)
+            w.contentView?.addSubview(pane)
+        }
+    }
+    required init?(coder:NSCoder){fatalError()}
+    func windowDidResize(_ notification:Notification){arrange()}
+    func arrange(){
+        guard let bounds=window?.contentView?.bounds else{return}
+        let width=bounds.width
+        hint.frame=NSRect(x:16,y:14,width:width-244,height:18)
+        mute.frame=NSRect(x:width-212,y:6,width:32,height:32)
+        volume.frame=NSRect(x:width-172,y:12,width:112,height:20)
+        full.frame=NSRect(x:width-48,y:6,width:32,height:32)
+        let area=NSRect(x:4,y:44,width:width-8,height:bounds.height-44)
+        let rows=panes.count>2 ? 2:1
+        let cellWidth=floor(area.width/(panes.count>1 ? 2:1))
+        let cellHeight=floor(area.height/CGFloat(rows))
+        for (i,pane) in panes.enumerated(){
+            let x=panes.count==3 && i==2 ? cellWidth/2 : CGFloat(i%2)*cellWidth
+            let y=CGFloat(rows-1-i/2)*cellHeight
+            pane.frame=NSRect(x:area.minX+x+2,y:area.minY+y+2,width:cellWidth-4,height:cellHeight-4)
+            pane.layoutSubtreeIfNeeded()
+        }
+    }
+    func listen(to pane:ChannelPane?){
+        for other in panes where other !== pane {other.select(false)}
+        pane?.select(true)
+        if let pane {lastAudio=pane}
+        let tip=pane == nil ? "Unmute":"Mute"
+        mute.image=NSImage(systemSymbolName:pane == nil ? "speaker.slash.fill":"speaker.wave.2.fill",accessibilityDescription:tip)
+        mute.toolTip=tip
+    }
+    @objc func toggleMute(){listen(to:panes.contains(where:{$0.audible}) ? nil : lastAudio ?? panes.first)}
+    @objc func adjust(){panes.first(where:{$0.audible})?.select(true)}
+    @objc func expand(){window?.toggleFullScreen(nil)}
+    func remove(_ pane:ChannelPane){
+        let active=pane.audible
+        if lastAudio===pane {lastAudio=nil}
+        pane.owner=nil
+        pane.stop()
+        pane.removeFromSuperview()
+        panes.removeAll{$0===pane}
+        if panes.isEmpty {close();return}
+        if active {listen(to:panes.first)}
+        arrange()
+    }
+    func windowWillClose(_ notification:Notification){
+        timer?.invalidate()
+        timer=nil
+        for pane in panes {pane.owner=nil;pane.stop()}
+        panes.removeAll()
+        if Self.current===self {Self.current=nil}
+    }
+}

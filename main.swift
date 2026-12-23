@@ -904,6 +904,30 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                 NSWorkspace.shared.activateFileViewerSelecting([dest])
             }
         case "cancelDownload":jobs.first(where:{$0.id==a["job"]})?.cancel()
+        case "multiview":
+            guard let s=src, key==current, let payload=a["items"],
+                  let ids=try? JSONDecoder().decode([String].self,from:Data(payload.utf8)),
+                  (2...4).contains(ids.count),Set(ids).count==ids.count else{return}
+            reads.async {
+                let db=s.catalog.flatMap{try? Catalog($0)}
+                let channels=ids.compactMap { id -> MediaItem? in
+                    let item = db == nil ? s.playlist.items.first{$0.id==id} : try? db?.item(id)
+                    guard let item,item.kind=="live",let url=URL(string:item.url),
+                          streamSchemes.contains(url.scheme?.lowercased() ?? ""),
+                          !url.isFileURL || s.url.hasPrefix("file:") else{return nil}
+                    return item
+                }
+                DispatchQueue.main.async {
+                    guard self.current==key,self.sources.contains(where:{$0.id==key && $0.catalog==s.catalog}) else{return}
+                    guard channels.count==ids.count,Set(channels.map{$0.url}).count==ids.count else {
+                        self.notice("Choose different live streams that are still in this playlist.");return
+                    }
+                    guard startMultiview(channels,source:key) else {
+                        self.notice("Stop the current manual recording before starting Multiview.");return
+                    }
+                    self.emit("multiviewStarted")
+                }
+            }
         case "play","download","resume":
             guard let s=src else{return}
             let itemID=a["item"] ?? ""
