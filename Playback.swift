@@ -3,8 +3,8 @@ import AVKit
 import AVFoundation
 
 // Load the user's installed VLC 3 at runtime so a Mac without VLC can use AVKit.
-private typealias Handle = OpaquePointer
-private struct VLC {
+typealias Handle = OpaquePointer
+struct VLC {
     static let shared = VLC()
     let instance: Handle
     let location: @convention(c) (Handle, UnsafePointer<CChar>) -> Handle?
@@ -22,12 +22,29 @@ private struct VLC {
         return (fields[6], fields[7])
     }
 
+    func makePlayer(_ url:URL,_ metadata:[String:String]) -> Handle? {
+        guard let media = location(instance,url.absoluteString) else { return nil }
+        defer { releaseMedia(media) }
+        for (key, value) in metadata where !value.contains("\n") && !value.contains("\r") {
+            switch key.lowercased() {
+            case "http-user-agent","user-agent","user_agent": option(media,":http-user-agent="+value)
+            case "http-referrer","http-referer","referer": option(media,":http-referrer="+value)
+            case "network-caching","live-caching":
+                if let ms=Int(value),(0...60000).contains(ms){option(media,":"+key.lowercased()+"="+String(ms))}
+            default: break
+            }
+        }
+        guard let p = create(media) else { return nil }
+        return p
+    }
+
     let create: @convention(c) (Handle) -> Handle?
     let releaseMedia, release, stop, pause: @convention(c) (Handle) -> Void
     let attach: @convention(c) (Handle, UnsafeMutableRawPointer) -> Void
     let play, state, seekable: @convention(c) (Handle) -> Int32
     let length, time: @convention(c) (Handle) -> Int64
     let seek: @convention(c) (Handle, Int64) -> Void
+    let muteAudio: @convention(c) (Handle, Int32) -> Void
     let volume: @convention(c) (Handle, Int32) -> Int32
     init?() {
         let root = "/Applications/VLC.app/Contents/MacOS"
@@ -57,6 +74,7 @@ private struct VLC {
             time = try load("media_player_get_time")
             seek = try load("media_player_set_time")
             volume = try load("audio_set_volume")
+            muteAudio = try load("audio_set_mute")
             let start: @convention(c) (Int32, UnsafePointer<UnsafePointer<CChar>?>) -> Handle? = try load("new")
             let args = ["--intf=dummy", "--no-video-title-show", "--vout=macosx", "--quiet", "--no-lua", "--no-spu", "--no-sub-autodetect-file"].map { (s: String) in strdup(s) }
             defer { args.forEach { free($0) } }
@@ -74,9 +92,17 @@ var showUpNext:Bool {
         activeTV?.refreshPreview()
     }
 }
-func saveCurrentPlayback(){activeTV?.checkpoint(closing:true);activeTV?.timeShift?.stop()}
+func startMultiview(_ channels:[MediaItem],source:String) -> Bool {
+    guard activeTV?.record.recording == nil else{return false}
+    activeTV?.window?.close()
+    Multiview.present(channels,source:source)
+    return true
+}
+
+func saveCurrentPlayback(){Multiview.current?.close();activeTV?.checkpoint(closing:true);activeTV?.timeShift?.stop()}
 func playMedia(_ url: URL, title: String, metadata: [String:String], live:Bool = false, ticket:WatchTicket?=nil, upcoming:ArraySlice<MediaItem> = []) {
     activeTV?.window?.close()
+    Multiview.current?.close()
     let tv = TVWindow(url, title, metadata,live)
     tv.ticket=ticket
     tv.upcoming=upcoming
@@ -553,18 +579,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             record.isEnabled = true
             for button in [rewindButton, forwardButton, liveButton] { button.removeFromSuperview() }
         }
-        guard let v = VLC.shared, let media = v.location(v.instance,url.absoluteString) else { useNative(); return }
-        defer { v.releaseMedia(media) }
-        for (key, value) in metadata where !value.contains("\n") && !value.contains("\r") {
-            switch key.lowercased() {
-            case "http-user-agent","user-agent","user_agent": v.option(media,":http-user-agent="+value)
-            case "http-referrer","http-referer","referer": v.option(media,":http-referrer="+value)
-            case "network-caching","live-caching":
-                if let ms=Int(value),(0...60000).contains(ms){v.option(media,":"+key.lowercased()+"="+String(ms))}
-            default: break
-            }
-        }
-        guard let p = v.create(media) else { useNative(); return }
+        guard let v = VLC.shared, let p = v.makePlayer(url,metadata) else { useNative(); return }
         player = p
         if controls.superview==nil{installControls()}
         v.attach(p,Unmanaged.passUnretained(screenView).toOpaque())

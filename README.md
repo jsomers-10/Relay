@@ -4,7 +4,13 @@ Open Relay.app and choose **Add playlist**. Enter a name and a link or browse fo
 
 ## Watchlist
 
-Select the bookmark on a movie or TV show to save it. Bookmarking an episode saves the whole series. Choose **Home → Watchlist** beside **Recordings** to browse all saved titles or filter by Movies or TV shows. Opening a saved title selects its original playlist. Select its filled bookmark to remove it. Watchlist is stored on this Mac, separate from Favorites. Deleting a playlist removes its saved titles.
+Select the bookmark on a movie or TV show to save it. Bookmarking an episode saves the whole series. Choose **Home → Watchlist** beside **Recordings** to browse saved posters. Search by title, year or playlist and filter by Movies or TV Shows. Opening a saved title selects its original playlist. Select its filled bookmark to remove it. Watchlist is stored on this Mac, separate from Favorites. Deleting a playlist removes its saved titles.
+
+## Live TV Multiview
+
+In either Live TV layout, choose **Multiview**, select two to four channels and click **Watch**. The current channel starts selected. Click a pane to hear it, use its speaker to mute it or close it to keep watching the others.
+
+Each channel uses a separate connection. Check your provider’s simultaneous stream limit. For time-shifting, recording or Picture-in-Picture, open a single channel.
 
 ## TMDB
 
