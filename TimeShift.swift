@@ -81,7 +81,7 @@ final class LiveTimeShift {
                 "-map","0:V:0","-map","0:a:0?","-sn","-dn",
                 "-vf","scale=trunc(iw/2)*2:trunc(ih/2)*2","-pix_fmt","yuv420p",
                 "-c:v","libx264","-preset","ultrafast","-crf","22","-force_key_frames","expr:gte(t,n_forced*\(segmentSeconds))",
-                "-c:a","aac","-b:a","160k","-ac","2","-ar","48000",
+                "-c:a","aac","-b:a","384k","-ar","48000",
                 "-f","hls","-hls_time",String(segmentSeconds),"-hls_list_size",String(segmentCount),"-hls_delete_threshold","3",
                 "-hls_flags","delete_segments+independent_segments+temp_file+omit_endlist",
                 "-hls_segment_filename",directory.appendingPathComponent("segment-%09d.ts").path,

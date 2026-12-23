@@ -6,6 +6,9 @@ import AVFoundation
 typealias Handle = OpaquePointer
 struct VLC {
     static let shared = VLC()
+    let audioCallbacks: SpatialAudio.SetCallbacks?
+    let audioFormat: SpatialAudio.SetFormat?
+    let clock: SpatialAudio.Clock?
     let instance: Handle
     let location: @convention(c) (Handle, UnsafePointer<CChar>) -> Handle?
     let option: @convention(c) (Handle, UnsafePointer<CChar>) -> Void
@@ -22,6 +25,14 @@ struct VLC {
         return (fields[6], fields[7])
     }
 
+    func spatialOutput(_ player: Handle, volume: Float) -> SpatialAudio? {
+        guard let audioCallbacks, let audioFormat, let clock else { return nil }
+        let output = SpatialAudio(clock:clock)
+        output.renderer.volume = volume
+        output.attach(player,callbacks:audioCallbacks,setup:audioFormat)
+        return output
+    }
+
     func makePlayer(_ url:URL,_ metadata:[String:String]) -> Handle? {
         guard let media = location(instance,url.absoluteString) else { return nil }
         defer { releaseMedia(media) }
@@ -33,6 +44,11 @@ struct VLC {
                 if let ms=Int(value),(0...60000).contains(ms){option(media,":"+key.lowercased()+"="+String(ms))}
             default: break
             }
+        }
+        // VLC's raw PCM decoder can pass Matroska speakers in file order.
+        // Prefer libavcodec to normalize them to VLC's channel order.
+        if url.pathExtension.lowercased() == "mkv" {
+            option(media,":codec=avcodec,all")
         }
         guard let p = create(media) else { return nil }
         return p
@@ -57,6 +73,9 @@ struct VLC {
             return unsafeBitCast(address, to: T.self)
         }
         do {
+            audioCallbacks = try? load("audio_set_callbacks")
+            audioFormat = try? load("audio_set_format_callbacks")
+            clock = try? load("clock")
             location = try load("media_new_location")
             option = try load("media_add_option")
             currentMedia = try load("media_player_get_media")
@@ -519,6 +538,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         }
     }
     var player: Handle?
+    var spatialAudio: SpatialAudio?
     var native: AVPlayer?
     var observation: NSKeyValueObservation?
     var started = Date()
@@ -582,6 +602,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         guard let v = VLC.shared, let p = v.makePlayer(url,metadata) else { useNative(); return }
         player = p
         if controls.superview==nil{installControls()}
+        spatialAudio = v.spatialOutput(p,volume:volume.floatValue / 100)
         v.attach(p,Unmanaged.passUnretained(screenView).toOpaque())
         if v.play(p) != 0 { status.stringValue = "Unable to open stream" }
     }
@@ -710,6 +731,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     func useNative(_ local:URL?=nil) {
         let view = AVPlayerView()
         native = AVPlayer(url:local ?? url)
+        native?.currentItem?.allowedAudioSpatializationFormats = .monoStereoAndMultichannel
         view.player = native
         view.controlsStyle = .none
         view.autoresizingMask=[.width,.height]
@@ -1025,7 +1047,11 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         else { v.pause(p) }
     }
     @objc func expand() { window?.toggleFullScreen(nil) }
-    @objc func adjust() { native?.volume=volume.floatValue/100; if let p = player { _ = VLC.shared?.volume(p,volume.intValue) } }
+    @objc func adjust() {
+        native?.volume = volume.floatValue / 100
+        if let spatialAudio { spatialAudio.renderer.volume = volume.floatValue / 100 }
+        else if let player { _ = VLC.shared?.volume(player,volume.intValue) }
+    }
     var previous = 80.0
     @objc func mute() {
         if volume.doubleValue > 0 { previous = volume.doubleValue; volume.doubleValue = 0 }
@@ -1098,10 +1124,15 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             player = nil
             // VLC may wait for AppKit to remove its OpenGL view during stop.
             let address = UInt(bitPattern:p)
-            DispatchQueue.global().async { [screenView] in
+            // VLC retains the unowned callback pointer until release completes.
+            let output = spatialAudio
+            spatialAudio = nil
+            output?.flush(stop:true)
+            DispatchQueue.global().async { [screenView,output] in
                 let h = Handle(bitPattern:address)!
                 v.stop(h)
                 v.release(h)
+                withExtendedLifetime(output) {}
                 DispatchQueue.main.async { _ = screenView; completion() }
             }
         } else {
