@@ -2,6 +2,18 @@
 
 Open Relay.app and choose **Add playlist**. Enter a name and a link or browse for a local file. Leave the guide override blank to use automatic detection. You can supply your own XMLTV or XMLTV.gz link or file instead. The optional Public TV.m3u sample contains three free broadcaster links. To use it, choose Browse beside the M3U field, select the file, and leave the XMLTV field blank.
 
+## Watchlist
+
+Select the bookmark on a movie or TV show to save it. Bookmarking an episode saves the whole series. Choose **Home → Watchlist** beside **Recordings** to browse all saved titles or filter by Movies or TV shows. Opening a saved title selects its original playlist. Select its filled bookmark to remove it. Watchlist is stored on this Mac, separate from Favorites. Deleting a playlist removes its saved titles.
+
+## TMDB
+
+Choose **Settings → General → TMDB → Connect** and enter your own [TMDB API Read Access Token or v3 API key](https://www.themoviedb.org/settings/api). Relay verifies it and saves it in macOS Keychain. Disconnect removes it. This is optional and independent of Watchlist.
+
+When connected, opening a movie, show or episode looks up its poster, overview, rating, genres, runtime and cast where available. Select the TMDB rating to open the corresponding title on TMDB. Relay sends the title or TMDB ID and relevant year, season and episode numbers. Results are cached in memory. If a match is ambiguous or unavailable, Relay keeps the playlist details. See the [TMDB API usage and attribution requirements](https://developer.themoviedb.org/docs/faq).
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.
+
 ## Home and playback
 
 Relay opens on **Home**. Use **Live TV**, **Movies** or **TV shows** to browse the selected playlist. Click the Relay logo or name to return Home. Drag an empty part of the header to move the window. Hover over the window controls for their symbols and tooltips. The green button opens Relay in its own full-screen macOS Space with the native title bar hidden. Press Escape or click the green button again to return to the previous window size. In full screen, the window controls fade in when you move the pointer over the header or the macOS menu bar. When you leave both areas, the controls fade out and the logo and navigation slide left to the content margin. Search and playlist controls stay in place. Relay respects Reduce Motion.

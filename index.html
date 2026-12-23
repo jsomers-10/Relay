@@ -318,6 +318,21 @@ dialog:has(#preferences) > .actions{z-index:2;position:sticky;bottom:-24px;backg
 @media(max-width:1040px){#head{--inset:16px}}
 @media(max-width:960px){#trailing>button.clear{width:32px}}
 @media(prefers-reduced-motion:reduce){#head #leading{transition:none}}
+#watchGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:24px 16px}
+#watchGrid small{display:block;margin-top:4px}
+.book.compact{width:36px;height:36px;padding:0}
+.tile>.book{position:absolute;left:8px;top:8px;background:#101620e8;opacity:0}
+.tile:hover>.book,.tile>.book:focus-visible,.tile>.book[aria-pressed=true]{opacity:1}
+.book[aria-pressed=true]{color:var(--blue)}
+.book[aria-pressed=true] svg{fill:currentColor}
+#tmdbSettings{margin:16px 0 20px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+#tmdbSettings .credits{gap:16px;line-height:1.4}
+#tmdbInfo{color:var(--sub);line-height:1.5;margin:12px 0}
+#tmdbInfo strong{color:var(--ink)}
+#tmdbInfo button{padding-right:0}
+#tmdbInfo .cast{font-size:13px}
+dialog .art.tmdbPoster{width:88px;height:132px}
+dialog .tmdbPoster img{object-fit:cover}
 </style>
 <header id="head"><div id="leading"></div><div id="trailing"></div></header>
 <main id="main"></main>
@@ -325,7 +340,7 @@ dialog:has(#preferences) > .actions{z-index:2;position:sticky;bottom:-24px;backg
 <dialog id="modal"></dialog><div id="toast" role="status"></div>
 <script>
 const $=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]))
-const paths={star:'M12 2l3 6.4 7 1-5 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5-5 7-1z',download:'M12 3v12 M7 10l5 5 5-5 M4 16v5h16v-5',live:'M3 6h18v14H3z M8 2l4 4 4-4',movie:'M3 4h18v16H3z M7 4v16 M17 4v16 M3 9h4 M17 9h4 M3 15h4 M17 15h4',series:'M3 9h18v12H3z M5 5h14 M8 2h8',grid:'M3 4h18v16H3z M3 12h18 M10 4v8 M15 12v8',list:'M3 5h2 M9 5h12 M3 12h2 M9 12h12 M3 19h2 M9 19h12',play:'M6 4l13 8-13 8z',add:'M12 4v16 M4 12h16',search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6',settings:'M4 6h6m4 0h6M4 18h10m4 0h2M4 12h2m4 0h10M10 4h4v4h-4zM6 10h4v4H6zM14 16h4v4h-4z',reload:'M20 10a8 8 0 1 0-1 7 M20 4v6h-6',left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',close:'M5 5l14 14 M5 19L19 5'}
+const paths={bookmark:'M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z',star:'M12 2l3 6.4 7 1-5 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5-5 7-1z',download:'M12 3v12 M7 10l5 5 5-5 M4 16v5h16v-5',live:'M3 6h18v14H3z M8 2l4 4 4-4',movie:'M3 4h18v16H3z M7 4v16 M17 4v16 M3 9h4 M17 9h4 M3 15h4 M17 15h4',series:'M3 9h18v12H3z M5 5h14 M8 2h8',grid:'M3 4h18v16H3z M3 12h18 M10 4v8 M15 12v8',list:'M3 5h2 M9 5h12 M3 12h2 M9 12h12 M3 19h2 M9 19h12',play:'M6 4l13 8-13 8z',add:'M12 4v16 M4 12h16',search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6',settings:'M4 6h6m4 0h6M4 18h10m4 0h2M4 12h2m4 0h10M10 4h4v4h-4zM6 10h4v4H6zM14 16h4v4h-4z',reload:'M20 10a8 8 0 1 0-1 7 M20 4v6h-6',left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',close:'M5 5l14 14 M5 19L19 5'}
 const icon=k=>`<svg viewBox="0 0 24 24"><path d="${paths[k]}"/></svg>`
 const btn=(text,fn,cls='',key='',tip='')=>`<button class="${cls}" onclick="${fn}" ${tip?'title="'+tip+'" aria-label="'+tip+'"':''}>${key?icon(key):''}${text}</button>`
 const send=(op,params={})=>window.webkit.messageHandlers.relay.postMessage({op,...params})
@@ -484,7 +499,7 @@ function recordingState(v){
  }else if(homeOpen)home()
 }
 function openHome(){
- clearTimeout(debounce);homeOpen=true;recordingsOpen=false;selected=program=null;header();home()
+ clearTimeout(debounce);homeOpen=true;recordingsOpen=false;watchOpen=false;pendingSaved=null;selected=program=null;header();home()
 }
 function watchRecent(n,restart=false){
  const i=recent[n]
@@ -546,13 +561,103 @@ function recordingList(){
  return heading+(queue?'<h2 class="planHeading">Library</h2>':'')+`<div class="recordColumns"><div>Channel</div><span>Duration</span><span>Size</span></div>`+
   recorded.map(recordingRow).join('')
 }
+let watchOpen=false,watchItems=[],pendingSaved=null,watchFilter='all'
+const tmdbArt=new Map()
+const posterKey=(source,key)=>JSON.stringify([source,key])
+function watchlistState({json}){
+ watchItems=JSON.parse(json)
+ if(homeOpen)home()
+ for(const b of document.querySelectorAll('[data-book]')){
+  const on=listed(b.dataset.book)
+  b.setAttribute('aria-pressed',String(on))
+  b.title=on?'Remove from Watchlist':'Add to Watchlist'
+  b.setAttribute('aria-label',b.title)
+  if(b.querySelector('span'))b.querySelector('span').textContent=on?'In Watchlist':'Watchlist'
+ }
+}
+const listed=key=>watchItems.some(e=>e.source===active&&e.key===key)
+function bookmark(i,compact=false){
+ const key=favoriteID(i),on=listed(key),tip=on?'Remove from Watchlist':'Add to Watchlist'
+ return `<button class="book${compact?' compact':''}" data-book="${esc(key)}" data-item="${esc(i.id)}" title="${tip}" aria-label="${tip}" aria-pressed="${on}" onclick="saveTitle(this)">${icon('bookmark')}${compact?'':`<span>${on?'In Watchlist':'Watchlist'}</span>`}</button>`
+}
+function saveTitle(b){
+ send('watchlist',{id:active,item:b.dataset.item,value:b.dataset.book,enabled:String(!listed(b.dataset.book))})
+}
+function watchPage(){
+ const head=`<button class="clear back" onclick="openHome()">${icon('left')}Home</button>
+ <div class="row heading"><h1>Watchlist</h1><div class="tabs push">${[['all','All'],['movie','Movies'],['series','TV shows']].map(([k,title])=>btn(title,"watchFilter='"+k+"';home()",k===watchFilter?'sel':'')).join('')}</div></div>`
+ const cards=watchItems.map(({source,key,item:i},n)=>{
+  if(watchFilter!='all'&&i.kind!=watchFilter)return ''
+  const cover=tmdbArt.get(posterKey(source,key))||i.seriesPoster||i.cover
+  const name=i.kind==='series'?i.show:i.title
+  const fallback=name.replace(/[\[(](?:19|20)\d{2}[\])]/g,'').trim()||name
+  return `<article class="tile"><button class="poster" onclick="send('openSaved',{entry:watchItems[${n}].id})" title="${esc(name)}">
+  ${art({...i,title:fallback,id:''},cover)}<div class="ell">${esc(name)}</div>
+  <small class="ell">${i.kind==='series'?'TV show':'Movie'} · ${esc(sourceName(source))}</small></button>
+  <button class="book compact" aria-pressed="true" aria-label="Remove from Watchlist" title="Remove from Watchlist" onclick="send('removeSaved',{entry:watchItems[${n}].id})">${icon('bookmark')}</button></article>`
+ }).join('')
+ return head+(cards?`<div id="watchGrid">${cards}</div>`:`<p>${watchItems.length?'No saved titles in this category.':'Use the bookmark on a movie or TV show to save it here.'}</p><div class="row">${data?btn('Movies',"tab('movie')",'','movie')+btn('TV shows',"tab('series')",'','series'):btn('Add playlist','edit()','primary','add')}</div>`)
+}
+function savedTitle({id,json}){
+ if(!watchOpen||!homeOpen||!data)return
+ const i=JSON.parse(json)
+ if(id!==active){pendingSaved={id,json};send('choose',{id});return}
+ pendingSaved=null
+ i.index=-1
+ data.items[-1]=i
+ openItem(-1)
+}
+function tmdbSettings(){
+ return `<section id="tmdbSettings">
+ <div class="row"><div class="grow">TMDB · ${state.tmdb?'Connected':'Not connected'}</div>
+ ${state.tmdb?btn('Disconnect',"send('tmdbDisconnect')"):btn('Get API key',"send('tmdbSetup')",'clear')+btn('Connect',"send('tmdbConnect')")}</div>
+ <p>Get posters, ratings, cast and descriptions when you open a movie, show or episode. Relay uses your key from macOS Keychain.</p>
+ <div class="row credits"><img alt="TMDB" width="80" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOnhsaW5rPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hsaW5rIiB2aWV3Qm94PSIwIDAgMjczLjQyIDM1LjUyIj48ZGVmcz48c3R5bGU+LmNscy0xe2ZpbGw6dXJsKCNsaW5lYXItZ3JhZGllbnQpO308L3N0eWxlPjxsaW5lYXJHcmFkaWVudCBpZD0ibGluZWFyLWdyYWRpZW50IiB5MT0iMTcuNzYiIHgyPSIyNzMuNDIiIHkyPSIxNy43NiIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iIzkwY2VhMSIvPjxzdG9wIG9mZnNldD0iMC41NiIgc3RvcC1jb2xvcj0iIzNjYmVjOSIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzAwYjNlNSIvPjwvbGluZWFyR3JhZGllbnQ+PC9kZWZzPjx0aXRsZT5Bc3NldCAzPC90aXRsZT48ZyBpZD0iTGF5ZXJfMiIgZGF0YS1uYW1lPSJMYXllciAyIj48ZyBpZD0iTGF5ZXJfMS0yIiBkYXRhLW5hbWU9IkxheWVyIDEiPjxwYXRoIGNsYXNzPSJjbHMtMSIgZD0iTTE5MS44NSwzNS4zN2g2My45QTE3LjY3LDE3LjY3LDAsMCwwLDI3My40MiwxNy43aDBBMTcuNjcsMTcuNjcsMCwwLDAsMjU1Ljc1LDBoLTYzLjlBMTcuNjcsMTcuNjcsMCwwLDAsMTc0LjE4LDE3LjdoMEExNy42NywxNy42NywwLDAsMCwxOTEuODUsMzUuMzdaTTEwLjEsMzUuNDJoNy44VjYuOTJIMjhWMEgwdjYuOUgxMC4xWm0yOC4xLDBINDZWOC4yNWguMUw1NS4wNSwzNS40aDZMNzAuMyw4LjI1aC4xVjM1LjRoNy44VjBINjYuNDVsLTguMiwyMy4xaC0uMUw1MCwwSDM4LjJaTTg5LjE0LjEyaDExLjdhMzMuNTYsMzMuNTYsMCwwLDEsOC4wOCwxLDE4LjUyLDE4LjUyLDAsMCwxLDYuNjcsMy4wOCwxNS4wOSwxNS4wOSwwLDAsMSw0LjUzLDUuNTIsMTguNSwxOC41LDAsMCwxLDEuNjcsOC4yNSwxNi45MSwxNi45MSwwLDAsMS0xLjYyLDcuNTgsMTYuMywxNi4zLDAsMCwxLTQuMzgsNS41LDE5LjI0LDE5LjI0LDAsMCwxLTYuMzUsMy4zNywyNC41MywyNC41MywwLDAsMS03LjU1LDEuMTVIODkuMTRabTcuOCwyOC4yaDRhMjEuNjYsMjEuNjYsMCwwLDAsNS0uNTVBMTAuNTgsMTAuNTgsMCwwLDAsMTEwLDI2YTguNzMsOC43MywwLDAsMCwyLjY4LTMuMzUsMTEuOSwxMS45LDAsMCwwLDEtNS4wOCw5Ljg3LDkuODcsMCwwLDAtMS00LjUyLDkuMTcsOS4xNywwLDAsMC0yLjYzLTMuMThBMTEuNjEsMTEuNjEsMCwwLDAsMTA2LjIyLDhhMTcuMDYsMTcuMDYsMCwwLDAtNC42OC0uNjNoLTQuNlpNMTMzLjA5LjEyaDEzLjJhMzIuODcsMzIuODcsMCwwLDEsNC42My4zMywxMi42NiwxMi42NiwwLDAsMSw0LjE3LDEuMyw3Ljk0LDcuOTQsMCwwLDEsMywyLjcyLDguMzQsOC4zNCwwLDAsMSwxLjE1LDQuNjUsNy40OCw3LjQ4LDAsMCwxLTEuNjcsNSw5LjEzLDkuMTMsMCwwLDEtNC40MywyLjgyVjE3YTEwLjI4LDEwLjI4LDAsMCwxLDMuMTgsMSw4LjUxLDguNTEsMCwwLDEsMi40NSwxLjg1LDcuNzksNy43OSwwLDAsMSwxLjU3LDIuNjIsOS4xNiw5LjE2LDAsMCwxLC41NSwzLjIsOC41Miw4LjUyLDAsMCwxLTEuMiw0LjY4LDkuMzIsOS4zMiwwLDAsMS0zLjEsM0ExMy4zOCwxMy4zOCwwLDAsMSwxNTIuMzIsMzVhMjIuNSwyMi41LDAsMCwxLTQuNzMuNWgtMTQuNVptNy44LDE0LjE1aDUuNjVhNy42NSw3LjY1LDAsMCwwLDEuNzgtLjIsNC43OCw0Ljc4LDAsMCwwLDEuNTctLjY1LDMuNDMsMy40MywwLDAsMCwxLjEzLTEuMiwzLjYzLDMuNjMsMCwwLDAsLjQyLTEuOEEzLjMsMy4zLDAsMCwwLDE1MSw4LjZhMy40MiwzLjQyLDAsMCwwLTEuMjMtMS4xM0E2LjA3LDYuMDcsMCwwLDAsMTQ4LDYuOWE5LjksOS45LDAsMCwwLTEuODUtLjE4aC01LjNabTAsMTQuNjVoN2E4LjI3LDguMjcsMCwwLDAsMS44My0uMiw0LjY3LDQuNjcsMCwwLDAsMS42Ny0uNywzLjkzLDMuOTMsMCwwLDAsMS4yMy0xLjMsMy44LDMuOCwwLDAsMCwuNDctMS45NSwzLjE2LDMuMTYsMCwwLDAtLjYyLTIsNCw0LDAsMCwwLTEuNTgtMS4xOCw4LjIzLDguMjMsMCwwLDAtMi0uNTUsMTUuMTIsMTUuMTIsMCwwLDAtMi4wNS0uMTVoLTUuOVoiLz48L2c+PC9nPjwvc3ZnPg=="><small>Credits · This product uses the TMDB API but is not endorsed or certified by TMDB.</small></div></section>`
+}
+function tmdbState({connected}){
+ state.tmdb=connected
+ tmdbArt.clear()
+ if($('tmdbSettings'))$('tmdbSettings').outerHTML=tmdbSettings()
+ if(homeOpen)home()
+ else if(kind!=='live')shelf()
+ notice({message:connected?'TMDB connected':'TMDB disconnected'})
+}
+function tmdbReady({token,json}){
+ const plot=$('synopsis'),target=$('tmdbInfo')
+ if(!modal.open||!target||!plot||plot.dataset.token!==token)return
+ if(!json){target.textContent='No TMDB details available';return}
+ const t=JSON.parse(json)
+ if(t.overview){plot.textContent=t.overview;plot.hidden=false;plot.dataset.tmdb='true'}
+ const meta=[t.year,t.runtime?t.runtime+' min':'',t.genres.join(' · ')].filter(Boolean)
+ const heading=modal.querySelector('h2')
+ target.innerHTML=`${t.title&&t.title!==heading?.textContent?`<strong>${esc(t.title)}</strong>`:''}
+ <div class="row"><span class="grow">${esc(meta.join(' · '))}</span><button class="clear blue" title="View on TMDB" onclick="send('tmdbPage',{type:'${t.type}',number:'${t.id}'})">TMDB${t.rating?' · '+esc(t.rating)+'/10':''}${icon('right')}</button></div>
+ ${t.cast.length?`<div class="cast">Cast · ${esc(t.cast.join(', '))}</div>`:''}`
+ if(t.image){
+  tmdbArt.set(posterKey(active,plot.dataset.key),t.image)
+  const old=modal.querySelector('.art')
+  if(!homeOpen){
+   const tile=Array.from(document.querySelectorAll('.tile .book')).find(b=>b.dataset.book===plot.dataset.key)
+   const poster=tile?.parentElement.querySelector('.poster .art')
+   if(poster){
+    const image=new Image()
+    image.onload=()=>{if(poster.isConnected&&state.tmdb)poster.replaceChildren(image)}
+    image.src=t.image
+   }
+  }
+  const image=new Image()
+  image.onload=()=>{if(old?.isConnected){old.replaceChildren(image);old.classList.add('tmdbPoster')}}
+  image.src=t.image
+  if(watchOpen)home()
+ }
+}
 function home(){
  const previous=$('home'),y=previous?.scrollTop||0
  const liveX=$('last')?.scrollLeft||0
  const vod=recent.filter(i=>i.kind!='live' && i.continueWatching!==false),live=recent.filter(i=>i.kind=='live')
  const nav=[['live','Live TV'],['movie','Movies'],['series','TV shows']]
  const playing=recorded.some(r=>r.active&&!r.finishing)
- let html=`<div class="row heading"><h1>Home</h1>${btn('Recordings'+(recorded.length+upcoming().length?' · '+(recorded.length+upcoming().length):''),"recordingsOpen=true;home();send('recordings')",'push '+(playing?'danger':''),'record')}</div>`
+ let html=`<div class="row heading"><h1>Home</h1>${btn('Watchlist'+(watchItems.length?' · '+watchItems.length:''),"watchOpen=true;watchFilter='all';home()",'push','bookmark')}${btn('Recordings'+(recorded.length+upcoming().length?' · '+(recorded.length+upcoming().length):''),"recordingsOpen=true;home();send('recordings')",playing?'danger':'','record')}</div>`
  const routes=`<div class="routes">${nav.map(([key,title])=>`<button onclick="${data?"tab('"+key+"')":"edit()"}">${icon(key)}${title}${icon('right')}</button>`).join('')}</div>`
  html+=routes
  if(!data){
@@ -568,8 +673,8 @@ function home(){
    }).join(''):'<h2>Recent channels</h2><p>Channels you watch will appear here.</p>'
   }
  }
- $('main').innerHTML='<div id="home" class="scroll"><section>'+(recordingsOpen?recordingList():html)+'</section></div>'
- if(!!previous?.querySelector('.back')===recordingsOpen)$('home').scrollTop=y
+ $('main').innerHTML='<div id="home" class="scroll"><section>'+(watchOpen?watchPage():recordingsOpen?recordingList():html)+'</section></div>'
+ if(!!previous?.querySelector('.back')===(recordingsOpen||watchOpen))$('home').scrollTop=y
  if($('last'))$('last').scrollLeft=liveX
 }
 function findPoint(i){
@@ -580,12 +685,14 @@ function describe(i,show=false){
  if(!target)return
  const token=String(++descToken)
  target.dataset.token=token
+ target.dataset.key=favoriteID(i)
+ if(state.tmdb)target.insertAdjacentHTML('beforebegin','<div id="tmdbInfo">Checking TMDB…</div>')
  target.textContent=(!show&&i.description)||'Loading description…'
  send('description',{id:active,item:i.id,show:String(show),token})
 }
 function descriptionReady({token,text}){
  const target=$('synopsis')
- if(target?.dataset.token==token){if(!text&&$('season'))target.hidden=true;else target.textContent=text||'No description from this playlist.'}
+ if(target?.dataset.token==token&&!target.dataset.tmdb){if(!text&&$('season'))target.hidden=true;else target.textContent=text||'No description from this playlist.'}
 }
 function sourceCounts({counts}){
  for(const s of state.sources)if(counts[s.id]!=null)s.count=counts[s.id]
@@ -609,7 +716,7 @@ function editSource(s){edit(true,s)}
 function removeBox(){
  const s=state.sources.find(s=>s.id==editID)
  if(!s)return
- box(`<h2>Delete ${esc(s.name)}?</h2><p>This cancels upcoming recordings and removes its channels, guide, favorites and playback history from Relay. Your original playlist, recordings and downloaded files stay on this Mac.</p><div class="row actions">${btn('Cancel','settings(true)','push')}${btn('Delete playlist',"send('remove',{id:editID})",'danger')}</div>`)
+ box(`<h2>Delete ${esc(s.name)}?</h2><p>This cancels upcoming recordings and removes its channels, guide, favorites, Watchlist entries and playback history from Relay. Your original playlist, recordings and downloaded files stay on this Mac.</p><div class="row actions">${btn('Cancel','settings(true)','push')}${btn('Delete playlist',"send('remove',{id:editID})",'danger')}</div>`)
 }
 function theme(hex,save=false){
  if(!/^#[0-9a-f]{6}$/i.test(hex))return
@@ -755,6 +862,7 @@ function library(v){
  const firstGuide=!hadGuide&&data?.synced&&!userPicked&&kind=='live'&&!day
  if(firstGuide)selected=program=null
  header();render()
+ if(watchOpen&&pendingSaved?.id===active&&data)savedTitle(pendingSaved)
  if(same&&document.querySelector('.shelf')&&oldPage==data.page?.offset)document.querySelector('.shelf').scrollTop=shelfY
  if(same&&modal.open&&$('season')&&data.items[episodeParent]?.show==episodeItems[0]?.show)openItem(episodeParent,$('season').value)
  if(same&&prev&&$('grid')){$('grid').scrollLeft=x;if(!firstGuide&&oldPage==data.page?.offset&&oldTitle==selected?.title)$('grid').scrollTop=y}
@@ -836,7 +944,7 @@ function updateState(value){
  }
 }
 function settings(playlists=false){
- box(`<div id="preferences"><div class="row top"><h2>Settings</h2><div class="tabs push">${btn('General','settings()',playlists?'':'sel')}${btn('Playlists','settings(true)',playlists?'sel':'')}</div></div>${playlists?'<div id="sourceRows"></div>':`<div class="row" id="softwareUpdate"></div><div>Live TV layout</div><div class="tabs" role="group" aria-label="Live TV layout" id="viewSetting">${viewButtons()}</div><label for="frequency">Automatic guide refresh</label><select id="frequency" onchange="send('hours',{value:this.value})">${options([[0,'When Relay opens'],...Array.from({length:23},(_,i)=>[i+2,'Every '+(i+2)+' hours'])],state.hours)}</select><p>Relay refreshes while open and catches up at launch. Times use your Mac’s time zone.</p>${timeShiftSetting()}${upNextSetting()}<label for="speed">Movie and episode downloads</label><select id="speed" onchange="send('speed',{value:this.value})">${options([['paced','Playback speed'],['fast','Fast']],state.fastDownloads?'fast':'paced')}</select><p>Playback speed saves one title at a time in real time using FFmpeg. Fast can download two parts at once. Providers may detect either mode.</p>${accentControls()}`}</div><div class="row actions">${btn('Add playlist','edit()','','add')}${btn('Done','closeBox()','push primary')}</div>`)
+ box(`<div id="preferences"><div class="row top"><h2>Settings</h2><div class="tabs push">${btn('General','settings()',playlists?'':'sel')}${btn('Playlists','settings(true)',playlists?'sel':'')}</div></div>${playlists?'<div id="sourceRows"></div>':`<div class="row" id="softwareUpdate"></div>${tmdbSettings()}<div>Live TV layout</div><div class="tabs" role="group" aria-label="Live TV layout" id="viewSetting">${viewButtons()}</div><label for="frequency">Automatic guide refresh</label><select id="frequency" onchange="send('hours',{value:this.value})">${options([[0,'When Relay opens'],...Array.from({length:23},(_,i)=>[i+2,'Every '+(i+2)+' hours'])],state.hours)}</select><p>Relay refreshes while open and catches up at launch. Times use your Mac’s time zone.</p>${timeShiftSetting()}${upNextSetting()}<label for="speed">Movie and episode downloads</label><select id="speed" onchange="send('speed',{value:this.value})">${options([['paced','Playback speed'],['fast','Fast']],state.fastDownloads?'fast':'paced')}</select><p>Playback speed saves one title at a time in real time using FFmpeg. Fast can download two parts at once. Providers may detect either mode.</p>${accentControls()}`}</div><div class="row actions">${btn('Add playlist','edit()','','add')}${btn('Done','closeBox()','push primary')}</div>`)
  renderUpdate();refreshSources();theme(state.accent||'#79baff')
 }
 function edit(existing=false,s={}){
@@ -847,7 +955,7 @@ function edit(existing=false,s={}){
 }
 function tab(k){
  if(k=='home'){openHome();return}
- homeOpen=false;recordingsOpen=false;kind=k;query=group='';selected=program=null;day=0
+ homeOpen=false;recordingsOpen=false;watchOpen=false;pendingSaved=null;kind=k;query=group='';selected=program=null;day=0
  pageAt();if(!data.page)header()
 }
 function nextImage(img){
@@ -1029,21 +1137,21 @@ function shelf(){
  if(!shows.has(key))shows.set(key,[])
  shows.get(key).push(i)
  }
- $('content').innerHTML=`<div class="shelf scroll">${Array.from(shows.values()).map(([i])=>`<div class="tile"><button class="poster" onclick="openItem(${i.index})">${i.kind=="series"?seriesArt(i):art(i)}<div class="ell">${esc(i.show||i.title)}</div><small>${esc(i.metadata.year||(group&&group!=starGroup?i.group:''))}</small>${i.kind=='movie'&&i.description?'<span class="summary">'+esc(i.description)+'</span>':''}</button>${fav(i)}</div>`).join('')}</div>`
+ $('content').innerHTML=`<div class="shelf scroll">${Array.from(shows.values()).map(([i])=>`<div class="tile"><button class="poster" onclick="openItem(${i.index})">${tmdbArt.has(posterKey(active,favoriteID(i)))?art(i,tmdbArt.get(posterKey(active,favoriteID(i)))):i.kind=="series"?seriesArt(i):art(i)}<div class="ell">${esc(i.show||i.title)}</div><small>${esc(i.metadata.year||(group&&group!=starGroup?i.group:''))}</small>${i.kind=='movie'&&i.description?'<span class="summary">'+esc(i.description)+'</span>':''}</button>${fav(i)}${bookmark(i,true)}</div>`).join('')}</div>`
 }
 function openItem(n,season){
  const i=data.items[n]
  if(i.kind!='series')return details(i)
- if(data.page&&season==null){send('episodes',{id:active,show:i.show,group:group==starGroup?'':group,index:String(n)});return}
- let episodes=data.page?episodeItems:data.items.filter(e=>e.kind=='series'&&e.show==i.show&&(!group||group==starGroup||e.group==group))
- if(group==starGroup&&!stars.has(favoriteID(i))){
+ if(data.page&&season==null){send('episodes',{id:active,show:i.show,group:n===-1||group==starGroup?'':group,index:String(n)});return}
+ let episodes=data.page?episodeItems:data.items.filter(e=>e.kind=='series'&&e.show==i.show&&(n===-1||!group||group==starGroup||e.group==group))
+ if(n!==-1&&group==starGroup&&!stars.has(favoriteID(i))){
    const saved=episodes.filter(e=>stars.has(favoriteID(e,true)))
    if(saved.length)episodes=saved
  }
  const seasons=[...new Set(episodes.map(e=>e.season))].sort((a,b)=>a-b)
  season=seasons.includes(+season)?+season:seasons[0]
  const list=episodes.filter(e=>e.season==season).sort((a,b)=>a.episode-b.episode)
- box(`<div class="row space">${seriesArt(i)}<div class="grow"><h2>${esc(i.show)}</h2><select aria-label="Season" id="season" onchange="openItem(${n},this.value)">${options(seasons.map(s=>[s,'Season '+s]),season)}</select></div>${fav(i)}${btn('','closeBox()','clear','close','Close')}</div><p id="synopsis"></p>${list.map(e=>`<button class="entry" onclick="details(${data.page?"episodeItems":"data.items"}[${e.index}])"><span class="blue">${stars.has(favoriteID(e,true))?icon('star'):e.episode||'–'}</span><div class="grow">${esc(e.title)}<p>${esc(e.description)}</p></div>${icon('right')}</button>`).join('')}`)
+ box(`<div class="row space">${seriesArt(i)}<div class="grow"><h2>${esc(i.show)}</h2><select aria-label="Season" id="season" onchange="openItem(${n},this.value)">${options(seasons.map(s=>[s,'Season '+s]),season)}</select></div>${bookmark(i,true)}${fav(i)}${btn('','closeBox()','clear','close','Close')}</div><p id="synopsis"></p>${list.map(e=>`<button class="entry" onclick="details(${data.page?"episodeItems":"data.items"}[${e.index}])"><span class="blue">${stars.has(favoriteID(e,true))?icon('star'):e.episode||'–'}</span><div class="grow">${esc(e.title)}<p>${esc(e.description)}</p></div>${icon('right')}</button>`).join('')}`)
  describe(i,true)
 }
 function episodesReady({json,index}){
@@ -1058,7 +1166,7 @@ function details(i,p){
  detailListing=p?{item:i,listing:p}:null
  const point=findPoint(i)
  const ref=data.page&&i.kind=="series"?"episodeItems":"data.items"
- box(`<div class="row space">${art(i,p?.icon)}<div class="grow"><h2>${esc(p?.title||i.title)}</h2><p>${esc(p?i.title+' · '+date(p.start)+' '+span(p):i.kind=='live'||(group&&group!=starGroup)?i.group:i.metadata.year||'')}</p><div class="row">${btn(i.kind=='live'?'Watch live':point?'Resume '+runtime(point.position):'Play','play('+ref+'['+i.index+'])','primary','play')}${point&&i.kind!='live'?btn("Start over","play("+ref+"["+i.index+"],true)","clear"):''}</div></div>${btn('','closeBox()','clear','close','Close')}</div>${i.kind!='live'?'<p id="synopsis"></p>':[p?.subtitle,p?.description,i.description].filter(Boolean).map(t=>'<p>'+esc(t)+'</p>').join('')}<div class="row space">${fav(i,i.kind=='series')}${p?'<div id="detailSchedule">'+planButton(i,p)+'</div>':''}${i.kind!='live'?btn('Download MP4','download('+ref+'['+i.index+'])','','download'):''}</div><div class="row">${[...new Set([i.logo,i.cover,data?.logos?.[i.id]].filter(x=>x&&x!=(p?.icon||i.cover)))].map(x=>art(i,x)).join('')}</div>${p?'<details><summary>Program information</summary>'+fields(p.metadata)+'</details>':''}<details><summary>Playlist information</summary>${fields(i.metadata)}<pre>${esc(data.header+'\n'+i.raw)}</pre></details>${i.kind=='series'?btn('Episodes','openItem('+(data.page?episodeParent:i.index)+','+i.season+')','clear','left'):''}`)
+ box(`<div class="row space">${art(i,p?.icon)}<div class="grow"><h2>${esc(p?.title||i.title)}</h2><p>${esc(p?i.title+' · '+date(p.start)+' '+span(p):i.kind=='live'||(group&&group!=starGroup)?i.group:i.metadata.year||'')}</p><div class="row">${btn(i.kind=='live'?'Watch live':point?'Resume '+runtime(point.position):'Play','play('+ref+'['+i.index+'])','primary','play')}${point&&i.kind!='live'?btn("Start over","play("+ref+"["+i.index+"],true)","clear"):''}</div></div>${btn('','closeBox()','clear','close','Close')}</div>${i.kind!='live'?'<p id="synopsis"></p>':[p?.subtitle,p?.description,i.description].filter(Boolean).map(t=>'<p>'+esc(t)+'</p>').join('')}<div class="row space">${fav(i,i.kind=='series')}${i.kind!='live'?bookmark(i):''}${p?'<div id="detailSchedule">'+planButton(i,p)+'</div>':''}${i.kind!='live'?btn('Download MP4','download('+ref+'['+i.index+'])','','download'):''}</div><div class="row">${[...new Set([i.logo,i.cover,data?.logos?.[i.id]].filter(x=>x&&x!=(p?.icon||i.cover)))].map(x=>art(i,x)).join('')}</div>${p?'<details><summary>Program information</summary>'+fields(p.metadata)+'</details>':''}<details><summary>Playlist information</summary>${fields(i.metadata)}<pre>${esc(data.header+'\n'+i.raw)}</pre></details>${i.kind=='series'?btn('Episodes','openItem('+(data.page?episodeParent:i.index)+','+i.season+')','clear','left'):''}`)
  if(i.kind!='live')describe(i)
 }
 function refreshWindow(){

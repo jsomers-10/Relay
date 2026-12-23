@@ -390,6 +390,41 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
     let updater = RelayUpdater()
     var jobs=[MovieDownload]()
     private var counts=[String:Int]()
+    private lazy var watchlist = Watchlist(folder:root)
+    private lazy var tmdb:TMDB? = defaults.bool(forKey:"tmdbConnected") ? TMDBKey.read().map { TMDB($0) } : nil
+
+    func sendWatchlist() {
+        let rows = watchlist.entries.filter { entry in sources.contains{$0.id == entry.source} }
+        if let data = try? encode(rows) {emit("watchlistState",["json":String(decoding:data,as:UTF8.self)])}
+    }
+    private func connectTMDB() {
+        let sheet = NSAlert()
+        sheet.messageText = "Connect TMDB"
+        sheet.informativeText = "Enter your API Read Access Token or v3 API key. Relay saves it in macOS Keychain. Opening a title sends its name or TMDB ID, year and episode numbers to TMDB."
+        let field = NSSecureTextField(frame:NSMakeRect(0,0,320,28))
+        field.placeholderString = "Read access token or API key"
+        sheet.accessoryView = field
+        sheet.addButton(withTitle:"Connect")
+        sheet.addButton(withTitle:"Cancel")
+        sheet.window.initialFirstResponder = field
+        sheet.beginSheetModal(for:window) { [weak self] result in
+            guard let self,result == .alertFirstButtonReturn else{return}
+            let value = field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
+            field.stringValue = ""
+            guard value.range(of:"^[A-Za-z0-9_.-]{20,4096}$",options:.regularExpression) != nil else {
+                self.notice("Enter a TMDB API key or read access token.");return
+            }
+            let client = TMDB(value)
+            self.notice("Checking TMDB access…")
+            Task { @MainActor in
+                guard await client.validate() else {self.notice("Couldn’t connect to TMDB. Check your key and connection.");return}
+                guard TMDBKey.save(value) else {self.notice("Couldn’t save the key in Keychain.");return}
+                self.tmdb = client
+                self.defaults.set(true,forKey:"tmdbConnected")
+                self.emit("tmdbState",["connected":true])
+            }
+        }
+    }
     func sendHistory(){
         emit("historyState",["items":WatchHistory.shared.rows])
     }
@@ -590,8 +625,9 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             if let key=s.catalog{row["count"]=counts[key]}else{row["count"]=s.playlist.items.count}
             return row
         }
-        emit("setStatus",["sources":list,"accent":accent,"active":current,"view":defaults.string(forKey:"guideView") ?? "grid","hours":hours,"showUpNext":showUpNext,"timeShiftMinutes":LiveTimeShift.minutes,"timeShiftDurations":LiveTimeShift.durations,"fastDownloads":defaults.bool(forKey:"fastDownloads"),"busy":Array(busy)])
+        emit("setStatus",["tmdb":tmdb != nil,"sources":list,"accent":accent,"active":current,"view":defaults.string(forKey:"guideView") ?? "grid","hours":hours,"showUpNext":showUpNext,"timeShiftMinutes":LiveTimeShift.minutes,"timeShiftDurations":LiveTimeShift.durations,"fastDownloads":defaults.bool(forKey:"fastDownloads"),"busy":Array(busy)])
         if reload {
+            sendWatchlist()
             revision += 1
             let request=revision
             if let s=sources.first(where:{$0.id==current}) {
@@ -695,11 +731,55 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             defaults.set(value,forKey:"relayAccent");tintLogo()
         case "editSource":
             if let s=src{emit("editSource",["id":s.id,"url":s.url,"epg":s.epg,"name":s.name,"direct":s.direct==true])}
+        case "tmdbConnect":connectTMDB()
+        case "tmdbSetup":
+            NSWorkspace.shared.open(URL(string:"https://www.themoviedb.org/settings/api")!)
+        case "tmdbPage":
+            guard let id=Int(a["number"] ?? ""),id>0 else{return}
+            let kind = a["type"] == "tv" ? "tv":"movie"
+            if let url=URL(string:"https://www.themoviedb.org/\(kind)/\(id)"){NSWorkspace.shared.open(url)}
+        case "tmdbDisconnect":
+            guard TMDBKey.save(nil) else {notice("Couldn’t remove the key from Keychain.");return}
+            tmdb = nil
+            defaults.removeObject(forKey:"tmdbConnected")
+            emit("tmdbState",["connected":false])
+        case "watchlist":
+            guard let source=src,let itemID=a["item"],let identity=a["value"] else{return}
+            var item=source.playlist.items.first{$0.id==itemID}
+            if let name=source.catalog {item=try? Catalog(name).item(itemID)}
+            guard var item,["series","movie"].contains(item.kind) else {notice("This title is unavailable.");return}
+            if item.kind == "series",let cover=posterCache[source.catalog ?? key]?.cover(for:item){item.seriesPoster=cover}
+            let entry=WatchlistEntry(source:key,key:identity,item:item)
+            do {try watchlist.set(entry,enabled:a["enabled"]=="true");sendWatchlist()}
+            catch {notice("Couldn’t save your Watchlist.")}
+        case "removeSaved":
+            do {try watchlist.replace(watchlist.entries.filter{$0.id != a["entry"]});sendWatchlist()}
+            catch {notice("Couldn’t update your Watchlist.")}
+        case "openSaved":
+            guard let entry=watchlist.entries.first(where:{$0.id==a["entry"]}),
+                  let source=sources.first(where:{$0.id==entry.source}) else{return}
+            reads.async {
+                let item=try? entry.resolve(in:source)
+                DispatchQueue.main.async {
+                    guard let item,let data=try? encode(item) else {
+                        self.notice("This title is no longer in the playlist.");return
+                    }
+                    self.emit("savedTitle",["id":source.id,"json":String(decoding:data,as:UTF8.self)])
+                }
+            }
         case "description":
             guard let s=src,let id=a["item"],let token=a["token"] else{return}
             var item=s.playlist.items.first{$0.id==id}
             if let catalog=s.catalog{item=try? Catalog(catalog).item(id)}
             guard let item else{emit("descriptionReady",["token":token,"text":""]);return}
+            if let client=tmdb {
+                Task { @MainActor in
+                    let result=try? await client.lookup(item,show:a["show"]=="true")
+                    guard self.tmdb === client else{return}
+                    let json=result.flatMap {try? encode($0)}.map{String(decoding:$0,as:UTF8.self)} ?? ""
+                    self.emit("tmdbReady",["token":token,"json":json])
+                }
+            }
             Task { @MainActor in
                 let text=await VODDescriptions.shared.description(for:item,source:s.url,show:a["show"]=="true")
                 self.emit("descriptionReady",["token":token,"text":text])
@@ -751,7 +831,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             update(s,true,true)
         case "remove":
             if let s=src,!busy.contains(key) {
-                do {try fm.removeItem(at:path(key)); removeCatalog(s.catalog);posterCache[s.catalog ?? key]=nil;posterAttempts[s.catalog ?? key]=nil;try? fm.removeItem(at:root.appendingPathComponent(key+".posters")); defaults.removeObject(forKey:"stars."+s.id);sources.removeAll{$0.id==s.id};WatchHistory.shared.removeSource(key);schedule.removePlaylist(key);state();emit("saved")} catch {notice(error.localizedDescription)}
+                do {try fm.removeItem(at:path(key)); removeCatalog(s.catalog);posterCache[s.catalog ?? key]=nil;posterAttempts[s.catalog ?? key]=nil;try? fm.removeItem(at:root.appendingPathComponent(key+".posters")); defaults.removeObject(forKey:"stars."+s.id);sources.removeAll{$0.id==s.id};WatchHistory.shared.removeSource(key);try? watchlist.replace(watchlist.entries.filter{$0.source != key});schedule.removePlaylist(key);state();emit("saved")} catch {notice(error.localizedDescription)}
             }
         case "sync","reload": if let s=src {update(s,op=="sync")}
         case "favorite":
