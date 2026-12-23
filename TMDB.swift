@@ -8,13 +8,19 @@ enum TMDBKey {
         kSecAttrService as String:"local.relay.iptv.tmdb",
         kSecAttrAccount as String:"metadata"
     ]
-    static func read() -> String? {
+    enum Read {
+        case saved(String), missing, unavailable(OSStatus)
+    }
+    static func read() -> Read {
         var q = query
         q[kSecReturnData as String] = true
         var result:CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary,&result) == errSecSuccess,
-              let data = result as? Data else {return nil}
-        return String(data:data,encoding:.utf8)
+        let status = SecItemCopyMatching(q as CFDictionary,&result)
+        if status == errSecItemNotFound {return .missing}
+        guard status == errSecSuccess else {return .unavailable(status)}
+        guard let data = result as? Data,let value = String(data:data,encoding:.utf8),
+              !value.isEmpty else {return .unavailable(errSecDecode)}
+        return .saved(value)
     }
     static func save(_ value:String?) -> Bool {
         guard let value else {
