@@ -264,6 +264,9 @@ dialog:has(#preferences){width:600px;max-height:94vh}
 #updatePrompt p{line-height:1.5}
 #updatePrompt .actions{justify-content:flex-end}
 #preferences .top{padding-bottom:20px;border-bottom:1px solid var(--line);margin-bottom:20px}
+#upNextSetting{margin:20px 0;gap:16px}
+#upNextSetting small{display:block;margin-top:4px;font-size:13px;color:var(--sub)}
+#upNextSetting button{width:68px;justify-content:center}
 #preferences h3{font-size:16px}
 #preferences .tabs button{height:32px}
 dialog:has(#preferences) > .actions{z-index:2;position:sticky;bottom:-24px;background:#191e25;padding:16px 4px 20px;margin-inline:-4px;margin-bottom:-24px}
@@ -783,6 +786,19 @@ function header(){
  choices($('head'));updateGrip()
  if(focused){const input=$('find');input?.focus();input?.setSelectionRange(cursor,cursor)}
 }
+function upNextSetting(){
+ return `<div class="row" id="upNextSetting"><div class="grow">Up Next preview
+ <small>Episodes play automatically either way.</small></div>
+ <div class="tabs" role="group" aria-label="Up Next preview">${['Show','Hide'].map((label,i)=>{
+  const selected=(state.showUpNext!==false)===(i===0)
+  return `<button aria-pressed="${selected}" class="${selected?'sel':''}" onclick="setUpNext('${label.toLowerCase()}')">${label}</button>`
+ }).join('')}</div></div>`
+}
+function setUpNext(value){
+ state.showUpNext=value==='show'
+ $('upNextSetting').outerHTML=upNextSetting()
+ send('upNext',{value})
+}
 function timeShiftSetting(){
  const choices=state.timeShiftDurations.map(minutes=>{
   const label=minutes===0?'Off':minutes===60?'1 hour':minutes===120?'2 hours':minutes+' minutes'
@@ -820,7 +836,7 @@ function updateState(value){
  }
 }
 function settings(playlists=false){
- box(`<div id="preferences"><div class="row top"><h2>Settings</h2><div class="tabs push">${btn('General','settings()',playlists?'':'sel')}${btn('Playlists','settings(true)',playlists?'sel':'')}</div></div>${playlists?'<div id="sourceRows"></div>':`<div class="row" id="softwareUpdate"></div><div>Live TV layout</div><div class="tabs" role="group" aria-label="Live TV layout" id="viewSetting">${viewButtons()}</div><label for="frequency">Automatic guide refresh</label><select id="frequency" onchange="send('hours',{value:this.value})">${options([[0,'When Relay opens'],...Array.from({length:23},(_,i)=>[i+2,'Every '+(i+2)+' hours'])],state.hours)}</select><p>Relay refreshes while open and catches up at launch. Times use your Mac’s time zone.</p>${timeShiftSetting()}<label for="speed">Movie and episode downloads</label><select id="speed" onchange="send('speed',{value:this.value})">${options([['paced','Playback speed'],['fast','Fast']],state.fastDownloads?'fast':'paced')}</select><p>Playback speed saves one title at a time in real time using FFmpeg. Fast can download two parts at once. Providers may detect either mode.</p>${accentControls()}`}</div><div class="row actions">${btn('Add playlist','edit()','','add')}${btn('Done','closeBox()','push primary')}</div>`)
+ box(`<div id="preferences"><div class="row top"><h2>Settings</h2><div class="tabs push">${btn('General','settings()',playlists?'':'sel')}${btn('Playlists','settings(true)',playlists?'sel':'')}</div></div>${playlists?'<div id="sourceRows"></div>':`<div class="row" id="softwareUpdate"></div><div>Live TV layout</div><div class="tabs" role="group" aria-label="Live TV layout" id="viewSetting">${viewButtons()}</div><label for="frequency">Automatic guide refresh</label><select id="frequency" onchange="send('hours',{value:this.value})">${options([[0,'When Relay opens'],...Array.from({length:23},(_,i)=>[i+2,'Every '+(i+2)+' hours'])],state.hours)}</select><p>Relay refreshes while open and catches up at launch. Times use your Mac’s time zone.</p>${timeShiftSetting()}${upNextSetting()}<label for="speed">Movie and episode downloads</label><select id="speed" onchange="send('speed',{value:this.value})">${options([['paced','Playback speed'],['fast','Fast']],state.fastDownloads?'fast':'paced')}</select><p>Playback speed saves one title at a time in real time using FFmpeg. Fast can download two parts at once. Providers may detect either mode.</p>${accentControls()}`}</div><div class="row actions">${btn('Add playlist','edit()','','add')}${btn('Done','closeBox()','push primary')}</div>`)
  renderUpdate();refreshSources();theme(state.accent||'#79baff')
 }
 function edit(existing=false,s={}){
