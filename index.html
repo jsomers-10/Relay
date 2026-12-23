@@ -381,7 +381,14 @@ dialog:has(#universal){width:min(680px,92vw);padding:0;overflow:hidden}
 #searchList p{margin:22px 10px}
 #searchList .grow{min-width:0}
 #universal footer{display:flex;align-items:center;gap:12px;padding:12px 18px;border-top:1px solid #333c47;color:var(--sub);font-size:12px}
-#universal footer button{flex:none}
+#searchList .returnPeople{width:auto;color:var(--blue);padding:6px 10px}
+#searchList .profile{display:flex;align-items:flex-start;gap:18px;padding:12px 10px 20px}
+#searchList .profile .art{width:106px;height:159px;border-radius:7px;font-size:24px}
+#searchList .profile h2{margin:0 0 8px}
+#searchList .profile p{margin:0;line-height:1.5;white-space:pre-line;overflow-wrap:anywhere;color:var(--sub)}
+#searchList .profile .bioPreview{display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
+#searchList .profile button{width:auto;padding:5px 0;color:var(--blue);font-size:13px}
+#searchList h3{margin:0 10px 6px;padding-top:16px;border-top:1px solid var(--line);font-size:14px}
 </style>
 <header id="head"><div id="leading"></div><div id="trailing"></div></header>
 <main id="main"></main>
@@ -965,7 +972,7 @@ function updateGrip(){
 window.addEventListener('resize',updateGrip)
 modal.addEventListener('close',updateGrip)
 let searchSerial=0, searchTimer, searchHits=[], searchKind='', remoteSearch=false, pendingSearch
-const searchKinds={'':'All',live:'Live TV',movie:'Movies',series:'TV shows'}
+const searchKinds={'':'All',live:'Live TV',movie:'Movies',series:'TV shows',people:'People'}
 function universalSearch(){
  searchKind=''
  remoteSearch=false
@@ -974,12 +981,16 @@ function universalSearch(){
  ${btn('','closeBox()','clear','close','Close search')}</div>
  <div class="row scope"><div class="tabs">${Object.entries(searchKinds).map(([key,label])=>`<button data-scope="${key}" onclick="changeScope(this)">${label}</button>`).join('')}</div><small class="push" id="hitCount" aria-live="polite"></small></div>
  <div id="searchList"></div>
- <footer>${state.tmdb?'Search TMDB by actor, director, genre or year.<button class="push" onclick="runSearch(true)" id="metadataFind">Search TMDB</button>':'Connect TMDB in Settings to search by actor, director, genre or year.'}</footer></section>`)
+ <footer id="searchHint"></footer></section>`)
  $('everywhere').focus()
  $('universal').onkeydown=e=>{
+  if(e.isComposing)return
   if(e.key==='Enter'&&e.target===$('everywhere')){
    e.preventDefault()
-   $('searchList').querySelector('button')?.click()
+   if(searchKind==='people')searchPeople()
+   else if(state.tmdb)runSearch(true)
+   else $('searchList').querySelector('button')?.click()
+   return
   }
   if(!['ArrowDown','ArrowUp'].includes(e.key))return
   e.preventDefault()
@@ -991,7 +1002,10 @@ function universalSearch(){
 }
 function changeScope(button){
  searchKind=button.dataset.scope
- runSearch(remoteSearch)
+ $('everywhere').focus()
+ if(searchKind==='people'){
+  if(resetSearch())searchPeople()
+ }else runSearch(remoteSearch)
 }
 function resetSearch(){
  clearTimeout(searchTimer)
@@ -1000,16 +1014,24 @@ function resetSearch(){
  $('searchList').innerHTML=''
  $('hitCount').textContent=''
  const value=$('everywhere').value.trim()
- if($('metadataFind'))$('metadataFind').disabled=!value
+ const people=searchKind==='people'
+ $('everywhere').placeholder=people?'Search people':'Search all playlists'
+ $('everywhere').setAttribute('aria-label',$('everywhere').placeholder)
+ $('searchHint').textContent=!state.tmdb?'Connect TMDB in Settings to search people and credits.':
+  people?'Biographies and movie credits from TMDB.':'Press Return to search TMDB by actor, director, genre or year.'
  for(const b of document.querySelectorAll('[data-scope]')){
   b.disabled=false
   b.classList.toggle('sel',b.dataset.scope===searchKind)
+ }
+ if(people){
+  $('searchList').innerHTML=state.tmdb?'<p>Enter a name and press Return.</p>':'<p>Connect TMDB in Settings to see actor profiles.</p>'
+  return state.tmdb&&!!value
  }
  if(!value){$('searchList').innerHTML='<p>Find a channel, movie or TV show by name.</p>';return}
  return true
 }
 function queueSearch(){
- if(resetSearch())searchTimer=setTimeout(()=>runSearch(false),180)
+ if(resetSearch()&&searchKind!=='people')searchTimer=setTimeout(()=>runSearch(false),180)
 }
 function runSearch(remote,limit=60){
  clearTimeout(searchTimer)
@@ -1033,10 +1055,74 @@ function searchResults({token,json,count,error}){
   list.innerHTML='<p>'+esc(error||(remoteSearch?'No matching TMDB titles in your playlists.':'No matches. Try another spelling.'))+'</p>'
   return
  }
- list.innerHTML=searchHits.map((hit,n)=>`<button class="${hit.kind==='live'?'channel':''}" onclick="chooseHit(${n})">
- ${art({title:hit.title,id:hit.id},hit.image)}<span class="grow ell">${esc(hit.title)}<small class="ell">${esc([searchKinds[hit.kind],sourceName(hit.source),hit.reason].filter(Boolean).join(' · '))}</small></span></button>`).join('')
+ list.innerHTML=searchResultRows()
  if(searchHits.length<count)list.innerHTML+='<button onclick="runSearch(remoteSearch,searchHits.length+60)">Show more</button>'
  list.scrollTop=y
+}
+let peopleRows=[], nextPeoplePage=0, peopleScroll=0
+function searchPeople(page=1){
+ const query=$('everywhere').value.trim()
+ if(!query||!state.tmdb)return
+ if(page===1){
+  peopleRows=[]
+  peopleScroll=0
+ }else peopleScroll=$('searchList').scrollTop
+ $('searchList').innerHTML='<p>Searching TMDB…</p>'
+ send('searchPeople',{query,page:String(page),token:String(++searchSerial)})
+}
+function showPeople(){
+ ++searchSerial
+ $('hitCount').textContent=peopleRows.length+(peopleRows.length===1?' person':' people')
+ const list=$('searchList')
+ list.innerHTML=peopleRows.map((person,n)=>`<button onclick="openPerson(${n})">
+  ${art({title:person.name},person.portrait)}
+  <span class="grow ell">${esc(person.name)}<small class="ell">${esc(person.knownFor)}</small></span></button>`).join('')||'<p>No people found. Try another spelling.</p>'
+ if(nextPeoplePage)list.innerHTML+='<button onclick="searchPeople(nextPeoplePage)">Show more</button>'
+ list.scrollTop=peopleScroll
+ $('everywhere').focus()
+}
+function openPerson(n){
+ peopleScroll=$('searchList').scrollTop
+ $('hitCount').textContent=''
+ $('searchList').innerHTML='<p>Loading profile…</p>'
+ send('personProfile',{person:String(peopleRows[n].id),token:String(++searchSerial)})
+}
+function peopleResults({token,error,people,page,more,actor,movies}){
+ if(!modal.open||!$('searchList')||token!==String(searchSerial))return
+ const list=$('searchList')
+ if(error){list.innerHTML='<p>'+esc(error)+'</p>';$('everywhere').focus();return}
+ if(people){
+  peopleRows.push(...JSON.parse(people))
+  nextPeoplePage=more?page+1:0
+  showPeople()
+  return
+ }
+ const person=JSON.parse(actor)
+ searchHits=JSON.parse(movies)
+ list.innerHTML=`<button class="returnPeople" onclick="showPeople()">← People</button>
+ <div class="profile">${art({title:person.name},person.portrait)}
+ <div><h2>${esc(person.name)}</h2><p id="biography" class="bioPreview">${esc(person.biography||'TMDB has no biography for this person.')}</p></div></div>
+ <h3>Movies in your playlists · ${searchHits.length}</h3>`+
+ (searchResultRows()||'<p>No matching movies in your playlists.</p>')
+ const bio=$('biography')
+ if(bio.scrollHeight>bio.clientHeight+1){
+  const toggle=document.createElement('button')
+  toggle.textContent='Read more'
+  toggle.setAttribute('aria-expanded','false')
+  toggle.onclick=()=>{
+   const short=bio.classList.toggle('bioPreview')
+   toggle.textContent=short?'Read more':'Show less'
+   toggle.setAttribute('aria-expanded',String(!short))
+   if(short)list.scrollTop=0
+  }
+  bio.after(toggle)
+ }
+ list.scrollTop=0
+ list.querySelector('button').focus()
+}
+function searchResultRows(){
+ return searchHits.map((hit,n)=>`<button class="${hit.kind==='live'?'channel':''}" onclick="chooseHit(${n})">
+ ${art({title:hit.title,id:hit.id},hit.image)}<span class="grow ell">${esc(hit.title)}<small class="ell">${esc([searchKinds[hit.kind],sourceName(hit.source),hit.reason].filter(Boolean).join(' · '))}</small></span></button>`).join('')
 }
 function chooseHit(n){
  const hit=searchHits[n]
