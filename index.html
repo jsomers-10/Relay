@@ -363,6 +363,25 @@ dialog:has(#preferences) > .actions{z-index:2;position:sticky;bottom:-24px;backg
 #tmdbInfo .cast{font-size:13px}
 dialog .art.tmdbPoster{width:88px;height:132px}
 dialog .tmdbPoster img{object-fit:cover}
+dialog:has(#universal){width:min(680px,92vw);padding:0;overflow:hidden}
+#universal{display:flex;flex-direction:column;height:min(620px,78vh)}
+#universal .search{width:auto;flex:1;height:42px}
+#universal input{min-width:0;font-size:16px;background:none;border:none;outline:none;padding:0;color:var(--ink)}
+#universal .row{padding:16px 18px 0}
+#universal .scope{padding:12px 18px;border-bottom:1px solid #333c47}
+#searchList{overflow:auto;flex:1;padding:6px 10px}
+#searchList button{background:none;width:100%;text-align:left;height:auto;padding:8px 10px;gap:14px}
+#searchList button:hover,#searchList button:focus-visible{background:var(--raised)}
+#searchList button:focus-visible{outline:1px solid var(--blue)}
+#searchList .art{width:36px;height:50px;font-size:13px;border-radius:4px}
+#searchList .art img{object-fit:cover}
+#searchList .channel .art{height:36px}
+#searchList .channel img{object-fit:contain}
+#searchList small{display:block;margin-top:4px;font-weight:400}
+#searchList p{margin:22px 10px}
+#searchList .grow{min-width:0}
+#universal footer{display:flex;align-items:center;gap:12px;padding:12px 18px;border-top:1px solid #333c47;color:var(--sub);font-size:12px}
+#universal footer button{flex:none}
 </style>
 <header id="head"><div id="leading"></div><div id="trailing"></div></header>
 <main id="main"></main>
@@ -920,6 +939,7 @@ function library(v){
  const firstGuide=!hadGuide&&data?.synced&&!userPicked&&kind=='live'&&!day
  if(firstGuide)selected=program=null
  header();render()
+ if(pendingSearch?.id===active&&data)searchTitle(pendingSearch)
  if(watchOpen&&pendingSaved?.id===active&&data)savedTitle(pendingSaved)
  if(same&&document.querySelector('.shelf')&&oldPage==data.page?.offset)document.querySelector('.shelf').scrollTop=shelfY
  if(same&&modal.open&&$('season')&&data.items[episodeParent]?.show==episodeItems[0]?.show)openItem(episodeParent,$('season').value)
@@ -944,11 +964,99 @@ function updateGrip(){
 }
 window.addEventListener('resize',updateGrip)
 modal.addEventListener('close',updateGrip)
+let searchSerial=0, searchTimer, searchHits=[], searchKind='', remoteSearch=false, pendingSearch
+const searchKinds={'':'All',live:'Live TV',movie:'Movies',series:'TV shows'}
+function universalSearch(){
+ searchKind=''
+ remoteSearch=false
+ box(`<section id="universal" aria-label="Search all playlists">
+ <div class="row"><div class="search">${icon('search')}<input id="everywhere" aria-label="Search all playlists" autocomplete="off" spellcheck="false" placeholder="Search all playlists" maxlength="100" oninput="queueSearch()"></div>
+ ${btn('','closeBox()','clear','close','Close search')}</div>
+ <div class="row scope"><div class="tabs">${Object.entries(searchKinds).map(([key,label])=>`<button data-scope="${key}" onclick="changeScope(this)">${label}</button>`).join('')}</div><small class="push" id="hitCount" aria-live="polite"></small></div>
+ <div id="searchList"></div>
+ <footer>${state.tmdb?'Search TMDB by actor, director, genre or year.<button class="push" onclick="runSearch(true)" id="metadataFind">Search TMDB</button>':'Connect TMDB in Settings to search by actor, director, genre or year.'}</footer></section>`)
+ $('everywhere').focus()
+ $('universal').onkeydown=e=>{
+  if(e.key==='Enter'&&e.target===$('everywhere')){
+   e.preventDefault()
+   $('searchList').querySelector('button')?.click()
+  }
+  if(!['ArrowDown','ArrowUp'].includes(e.key))return
+  e.preventDefault()
+  const rows=[$('everywhere'),...$('searchList').querySelectorAll('button')]
+  const n=rows.indexOf(document.activeElement)
+  rows[Math.min(rows.length-1,Math.max(0,n+(e.key==='ArrowDown'?1:-1)))].focus()
+ }
+ queueSearch()
+}
+function changeScope(button){
+ searchKind=button.dataset.scope
+ runSearch(remoteSearch)
+}
+function resetSearch(){
+ clearTimeout(searchTimer)
+ ++searchSerial
+ remoteSearch=false
+ $('searchList').innerHTML=''
+ $('hitCount').textContent=''
+ const value=$('everywhere').value.trim()
+ if($('metadataFind'))$('metadataFind').disabled=!value
+ for(const b of document.querySelectorAll('[data-scope]')){
+  b.disabled=false
+  b.classList.toggle('sel',b.dataset.scope===searchKind)
+ }
+ if(!value){$('searchList').innerHTML='<p>Find a channel, movie or TV show by name.</p>';return}
+ return true
+}
+function queueSearch(){
+ if(resetSearch())searchTimer=setTimeout(()=>runSearch(false),180)
+}
+function runSearch(remote,limit=60){
+ clearTimeout(searchTimer)
+ if(!modal.open||!$('everywhere'))return
+ const query=$('everywhere').value.trim()
+ if(remote&&searchKind==='live')searchKind=''
+ const latestSearchScroll=$('searchList').scrollTop
+ if(!resetSearch())return
+ remoteSearch=remote
+ if(remote)document.querySelector('[data-scope="live"]').disabled=true
+ $('searchList').dataset.scroll=String(limit>60?latestSearchScroll:0)
+ $('searchList').innerHTML=remote?'<p>Searching TMDB…</p>':'<p>Searching playlists…</p>'
+ send('searchLibrary',{query,kind:searchKind,token:String(searchSerial),metadata:String(remote),limit:String(limit)})
+}
+function searchResults({token,json,count,error}){
+ if(!modal.open||!$('searchList')||token!==String(searchSerial))return
+ const list=$('searchList'), y=Number(list.dataset.scroll)||0
+ searchHits=JSON.parse(json||'[]')
+ $('hitCount').textContent=error?'':count.toLocaleString()+(count===1?' match':' matches')
+ if(!searchHits.length){
+  list.innerHTML='<p>'+esc(error||(remoteSearch?'No matching TMDB titles in your playlists.':'No matches. Try another spelling.'))+'</p>'
+  return
+ }
+ list.innerHTML=searchHits.map((hit,n)=>`<button class="${hit.kind==='live'?'channel':''}" onclick="chooseHit(${n})">
+ ${art({title:hit.title,id:hit.id},hit.image)}<span class="grow ell">${esc(hit.title)}<small class="ell">${esc([searchKinds[hit.kind],sourceName(hit.source),hit.reason].filter(Boolean).join(' · '))}</small></span></button>`).join('')
+ if(searchHits.length<count)list.innerHTML+='<button onclick="runSearch(remoteSearch,searchHits.length+60)">Show more</button>'
+ list.scrollTop=y
+}
+function chooseHit(n){
+ const hit=searchHits[n]
+ if(hit.kind==='live'){closeBox();send('play',{id:hit.source,item:hit.id});return}
+ send('searchOpen',{id:hit.source,item:hit.id,token:String(searchSerial)})
+}
+function searchTitle({id,token,json}){
+ if(!modal.open||!$('everywhere')||token!==String(searchSerial))return
+ if(id!==active){pendingSearch={id,token,json};send('choose',{id});return}
+ pendingSearch=null
+ const item=JSON.parse(json)
+ item.index=-1
+ data.items[-1]=item
+ openItem(-1)
+}
 function header(){
  const focused=document.activeElement?.id=='find'
  const cursor=focused?document.activeElement.selectionStart:0
  $('leading').innerHTML=`<button type="button" class="brand" title="Home" aria-label="Relay Home" onclick="openHome()"><svg viewBox="1 0 30 30" style="fill:currentColor;stroke:none"><rect x="1" y="3" width="26" height="5" rx="2"/><rect x="1" y="13" width="16" height="5" rx="2"/><rect x="1" y="23" width="10" height="5" rx="2"/><path fill="white" d="M20 14l10 7-10 7z"/></svg>Relay</button>`+(data&&!homeOpen?`<nav>${[['live','Live TV'],['movie','Movies'],['series','TV shows']].map(([k,t])=>btn(t,"tab('"+k+"')",kind==k?'sel':'',k)).join('')}</nav>`:'')
- $('trailing').innerHTML=(data?(homeOpen?'<div class="push"></div>':`<div class="search push" role="search" onclick="$('find').focus()">${icon('search')}<input id="find" type="text" role="searchbox" aria-label="Search" spellcheck="false" autocomplete="off" onkeydown="if(event.key=='Escape'){event.preventDefault();clearSearch()}" placeholder="Search" value="${esc(query)}" oninput="query=this.value;clearTimeout(debounce);debounce=setTimeout(()=>pageAt(),180)"><button type="button" aria-label="Clear search" onclick="clearSearch()">${icon('close')}</button><kbd>⌘F</kbd></div>`)+`<select aria-label="Playlist" id="source" onchange="send('choose',{id:this.value})">${options(state.sources.map(s=>[s.id,s.name]),state.active)}</select>${btn('','edit()','clear','add','Add playlist')}`:'<div class="push"></div>')+`<button id="downloads" title="Downloads" aria-label="Downloads" class="clear ${jobs.some(j=>j.running)?'working':''}" onclick="downloads()">${icon('download')}</button>`+btn('','settings()','clear','settings','Settings')
+ $('trailing').innerHTML=(data?(homeOpen?'<div class="push"></div>':`<div class="search push" role="search" onclick="$('find').focus()">${icon('search')}<input id="find" type="text" role="searchbox" aria-label="Search" spellcheck="false" autocomplete="off" onkeydown="if(event.key=='Escape'){event.preventDefault();clearSearch()}" placeholder="Search" value="${esc(query)}" oninput="query=this.value;clearTimeout(debounce);debounce=setTimeout(()=>pageAt(),180)"><button type="button" aria-label="Clear search" onclick="clearSearch()">${icon('close')}</button><kbd>⌘F</kbd></div>`)+`<select aria-label="Playlist" id="source" onchange="send('choose',{id:this.value})">${options(state.sources.map(s=>[s.id,s.name]),state.active)}</select>${btn('','edit()','clear','add','Add playlist')}`:'<div class="push"></div>')+btn('',"universalSearch()",'clear','search','Search all playlists (⌘K)')+`<button id="downloads" title="Downloads" aria-label="Downloads" class="clear ${jobs.some(j=>j.running)?'working':''}" onclick="downloads()">${icon('download')}</button>`+btn('','settings()','clear','settings','Settings')
  choices($('head'));updateGrip()
  if(focused){const input=$('find');input?.focus();input?.setSelectionRange(cursor,cursor)}
 }
@@ -1286,6 +1394,7 @@ setInterval(refreshWindow,15000)
 setInterval(()=>{if(recordingsOpen&&homeOpen&&recorded.some(i=>i.active)&&!modal.open)send('recordings')},1000)
 window.addEventListener('focus',refreshWindow)
 window.addEventListener('keydown',e=>{
+ if(e.metaKey&&e.key==='k'&&!modal.open){e.preventDefault();universalSearch();return}
  if(e.metaKey&&e.key=='f'&&!modal.open&&$('watchFind')){e.preventDefault();$('watchFind').select();return}
  if(e.metaKey&&e.key=='f'&&!modal.open&&$('find')){
  e.preventDefault();$('find').select()

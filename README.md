@@ -2,6 +2,12 @@
 
 Open Relay.app and choose **Add playlist**. Enter a name and a link or browse for a local file. Leave the guide override blank to use automatic detection. You can supply your own XMLTV or XMLTV.gz link or file instead. The optional Public TV.m3u sample contains three free broadcaster links. To use it, choose Browse beside the M3U field, select the file, and leave the XMLTV field blank.
 
+## Search all playlists
+
+Press **⌘K** or click the magnifying glass in the header. Type a title or channel name, then use the arrow keys and Return to open a result. Relay matches accents and common spelling mistakes, groups episodes by show and lists the playlist for each match. **⌘F** filters the current section.
+
+With TMDB connected, enter an actor, director, genre or year and click **Search TMDB**. You can combine a name or genre with a year. This sends the query to TMDB and matches the results to movies and shows in your playlists. People searches cover the first three people returned. Genre and year searches cover up to three pages of popular titles per media type. Matching by title and year can miss alternate names or confuse remakes when a playlist omits the year.
+
 ## Watchlist
 
 Select the bookmark on a movie or TV show to save it. Bookmarking an episode saves the whole series. Choose **Home → Watchlist** beside **Recordings** to browse saved posters. Search by title, year or playlist and filter by Movies or TV Shows. Opening a saved title selects its original playlist. Select its filled bookmark to remove it. Watchlist is stored on this Mac, separate from Favorites. Deleting a playlist removes its saved titles.

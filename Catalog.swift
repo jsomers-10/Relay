@@ -246,3 +246,18 @@ private final class XSPF:NSObject,XMLParserDelegate {
         item=i
     }
 }
+
+extension Catalog {
+    // Read one representative episode per series using the existing series index.
+    func searchItems(_ visit: (MediaItem) -> Void) throws {
+        for sql in [
+            "SELECT payload FROM entries WHERE kind IN ('live','movie')",
+            "SELECT payload FROM entries WHERE rowid IN (SELECT min(rowid) FROM entries WHERE kind='series' GROUP BY series)"
+        ] {
+            let result = try rows(sql)
+            while try result.next() {
+                visit(try result.item())
+            }
+        }
+    }
+}

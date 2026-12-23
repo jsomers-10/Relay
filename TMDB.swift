@@ -54,6 +54,7 @@ actor TMDB {
     private let credential:String
     private let session:URLSession
     private var cache = [String:TMDBInfo]()
+    private var genreLists = [String:[JSON]]()
     init(_ credential:String, configuration:URLSessionConfiguration = .ephemeral) {
         self.credential = credential
         configuration.timeoutIntervalForRequest = 12
@@ -139,5 +140,68 @@ actor TMDB {
         if cache.count >= 500 {cache.removeAll()}
         cache[key] = info
         return info
+    }
+}
+
+extension TMDB {
+    // Resolve credits and discovery results against local titles before displaying them.
+    func searchMetadata(_ query: String) async throws -> [MetadataMatch] {
+        let text = searchText(query)
+        let terms = text.components(separatedBy:" ")
+        let year = terms.first { $0.count == 4 && (1880...2200).contains(Int($0) ?? 0) }
+        let genre = terms.filter { $0 != year }.joined(separator:" ")
+        var matches = [MetadataMatch]()
+        func collect(_ rows: [JSON], type: String? = nil, reason: String) {
+            for row in rows {
+                guard let medium = type ?? row["media_type"] as? String,
+                      ["movie","tv"].contains(medium), let id = row["id"] as? Int else { continue }
+                let tv = medium == "tv"
+                let date = row[tv ? "first_air_date":"release_date"] as? String ?? ""
+                if let year, !date.hasPrefix(year) { continue }
+                let field = tv ? "name":"title"
+                for key in [field,"original_"+field] {
+                    guard let name = row[key] as? String else { continue }
+                    matches.append(MetadataMatch(kind:tv ? "series":"movie",title:name,
+                        year:String(date.prefix(4)),reason:reason,id:id))
+                }
+            }
+        }
+        var discovery = false
+        for type in ["movie","tv"] {
+            try Task.checkCancellation()
+            if genreLists[type] == nil {
+                let response = try await get("genre/"+type+"/list")
+                genreLists[type] = response["genres"] as? [JSON] ?? []
+            }
+            let selected = genreLists[type]?.first { row in
+                let name = searchText(row["name"] as? String ?? "")
+                return name == genre || (genre == "sci fi" && name.hasPrefix("sci")) ||
+                    (type == "tv" && name.split(separator:" ").contains(Substring(genre)))
+            }
+            guard selected != nil || genre.isEmpty else { continue }
+            discovery = true
+            var params = ["include_adult":"false"]
+            if let id = selected?["id"] as? Int { params["with_genres"] = String(id) }
+            if let year { params[type == "movie" ? "primary_release_year":"first_air_date_year"] = year }
+            for page in 1...3 {
+                try Task.checkCancellation()
+                params["page"] = String(page)
+                let response = try await get("discover/"+type,params)
+                collect(response["results"] as? [JSON] ?? [],type:type,reason:query)
+                if page >= (response["total_pages"] as? Int ?? 1) { break }
+            }
+        }
+        if discovery { return matches }
+        let response = try await get("search/person",["query":genre,"include_adult":"false"])
+        let people = response["results"] as? [JSON] ?? []
+        for person in people.prefix(3) {
+            try Task.checkCancellation()
+            guard let id = person["id"] as? Int,let name = person["name"] as? String else { continue }
+            let credits = try await get("person/\(id)/combined_credits")
+            collect(credits["cast"] as? [JSON] ?? [],reason:name+" · Cast")
+            let directors = (credits["crew"] as? [JSON] ?? []).filter { $0["job"] as? String == "Director" }
+            collect(directors,reason:name+" · Director")
+        }
+        return matches
     }
 }
