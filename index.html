@@ -978,6 +978,13 @@ window.addEventListener('resize',updateGrip)
 modal.addEventListener('close',updateGrip)
 let searchSerial=0, searchTimer, peopleTimer, searchHits=[], searchKind='', remoteSearch=false, pendingSearch
 const searchKinds={'':'All',live:'Live TV',movie:'Movies',series:'TV shows',people:'People'}
+const searchPrompts={
+ '':['Search all playlists','channel, movie, TV show or person'],
+ live:['Search live TV','channel'],
+ movie:['Search movies','movie'],
+ series:['Search TV shows','TV show'],
+ people:['Search people','person']
+}
 function universalSearch(){
  searchKind=''
  remoteSearch=false
@@ -1021,18 +1028,21 @@ function resetSearch(){
  $('searchList').innerHTML=''
  $('hitCount').textContent=''
  const value=$('everywhere').value.trim()
- const people=searchKind==='people'
- $('everywhere').placeholder=people?'Search people':'Search all playlists'
- $('everywhere').setAttribute('aria-label',$('everywhere').placeholder)
+ const [placeholder,subject]=searchPrompts[searchKind]
+ $('everywhere').placeholder=placeholder
+ $('everywhere').setAttribute('aria-label',placeholder)
  for(const b of document.querySelectorAll('[data-scope]')){
   b.disabled=false
   b.classList.toggle('sel',b.dataset.scope===searchKind)
  }
- if(people){
-  $('searchList').innerHTML=state.tmdb?(value?'':'<p>Search by name.</p>'):'<p>Connect TMDB in Settings to see actor profiles.</p>'
-  return state.tmdb&&!!value
+ if(!value){
+  $('searchList').innerHTML=`<p>Find a ${subject} by name.</p>`
+  return false
  }
- if(!value){$('searchList').innerHTML='<p>Find a channel, movie or TV show by name.</p>';return}
+ if(searchKind==='people'&&!state.tmdb){
+  $('searchList').innerHTML='<p>Connect TMDB in Settings to see actor profiles.</p>'
+  return false
+ }
  return true
 }
 function queueSearch(){
