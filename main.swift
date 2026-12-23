@@ -393,6 +393,8 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
     private var counts=[String:Int]()
     private lazy var watchlist = Watchlist(folder:root)
     private var tmdb:TMDB?
+    private let librarySearch = LibrarySearch()
+    private var searchTask: Task<Void,Never>?
     private var tmdbUnavailable = false
     private var readingKey = false
 
@@ -764,6 +766,50 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
         let key=a["id"] ?? current
         let src=sources.first{$0.id==key}
         switch op {
+        case "searchLibrary":
+            searchTask?.cancel()
+            guard let token = a["token"], let query = a["query"], !query.isEmpty else { return }
+            let library = sources
+            let kind = a["kind"] ?? ""
+            let remote = a["metadata"] == "true"
+            let client = tmdb
+            searchTask = Task { @MainActor in
+                do {
+                    var metadata: [MetadataMatch]?
+                    if remote {
+                        guard let client else { throw Failure("Connect TMDB in Settings.") }
+                        metadata = try await client.searchMetadata(query)
+                        guard self.tmdb === client else { return }
+                    }
+                    let hits = try await self.librarySearch.results(library,query:query,kind:kind,metadata:metadata)
+                    try Task.checkCancellation()
+                    let count = hits.count
+                    let limit = max(60,Int(a["limit"] ?? "") ?? 60)
+                    let json = try encode(Array(hits.prefix(limit)))
+                    self.emit("searchResults",["token":token,"count":count,"json":String(decoding:json,as:UTF8.self)])
+                } catch {
+                    if !Task.isCancelled {
+                        self.emit("searchResults",["token":token,"error":remote ? "Couldn’t search TMDB. Check your connection and try again." : "Couldn’t read a playlist. Try updating it in Settings."])
+                    }
+                }
+            }
+        case "searchOpen":
+            guard let source = src, let id = a["item"],let token = a["token"] else { return }
+            reads.async {
+                var found = source.playlist.items.first { $0.id == id }
+                if let file = source.catalog { found = try? Catalog(file).item(id) }
+                let result = found
+                DispatchQueue.main.async {
+                    guard var item = result,self.sources.contains(where:{$0.id == key && $0.catalog == source.catalog}) else {
+                        self.notice("This title is no longer available.");return
+                    }
+                    if item.kind == "series",let poster = self.posterCache[source.catalog ?? key]?.cover(for:item) {
+                        item.seriesPoster = poster
+                    }
+                    guard let encoded = try? encode(item) else { return }
+                    self.emit("searchTitle",["id":key,"token":token,"json":String(decoding:encoded,as:UTF8.self)])
+                }
+            }
         case "grip":
             (window as? RelayWindow)?.dragRegions=(a["ranges"] ?? "").split(separator:",").compactMap{part in
                 let pair=part.split(separator:":").compactMap{Double($0)}
