@@ -1,0 +1,137 @@
+import Foundation
+import Security
+
+// Only the native settings sheet handles the user's TMDB credential.
+enum TMDBKey {
+    static let query:[String:Any] = [
+        kSecClass as String:kSecClassGenericPassword,
+        kSecAttrService as String:"local.relay.iptv.tmdb",
+        kSecAttrAccount as String:"metadata"
+    ]
+    static func read() -> String? {
+        var q = query
+        q[kSecReturnData as String] = true
+        var result:CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary,&result) == errSecSuccess,
+              let data = result as? Data else {return nil}
+        return String(data:data,encoding:.utf8)
+    }
+    static func save(_ value:String?) -> Bool {
+        guard let value else {
+            let status = SecItemDelete(query as CFDictionary)
+            return status == errSecSuccess || status == errSecItemNotFound
+        }
+        let fields = [kSecValueData as String:Data(value.utf8)]
+        let status = SecItemUpdate(query as CFDictionary,fields as CFDictionary)
+        if status == errSecItemNotFound {
+            return SecItemAdd(query.merging(fields){_,new in new} as CFDictionary,nil) == errSecSuccess
+        }
+        return status == errSecSuccess
+    }
+}
+
+struct TMDBInfo:Codable {
+    let id:Int
+    let type:String
+    let title:String
+    let overview:String
+    let image:String
+    let year:String
+    let rating:String
+    let runtime:Int
+    let genres:[String]
+    let cast:[String]
+}
+
+actor TMDB {
+    typealias JSON = [String:Any]
+    private let credential:String
+    private let session:URLSession
+    private var cache = [String:TMDBInfo]()
+    init(_ credential:String, configuration:URLSessionConfiguration = .ephemeral) {
+        self.credential = credential
+        configuration.timeoutIntervalForRequest = 12
+        configuration.urlCache = nil
+        session = URLSession(configuration:configuration,delegate:SameServer(),delegateQueue:nil)
+    }
+    deinit {session.finishTasksAndInvalidate()}
+
+    private func get(_ path:String,_ params:[String:String] = [:]) async throws -> JSON {
+        var parts = URLComponents()
+        parts.scheme = "https"
+        parts.host = "api.themoviedb.org"
+        parts.path = "/3/"+path
+        let legacy = credential.range(of:"^[0-9a-fA-F]{32}$",options:.regularExpression) != nil
+        var values = params
+        if legacy {values["api_key"] = credential}
+        if !values.isEmpty {parts.queryItems = values.map {URLQueryItem(name:$0.key,value:$0.value)}}
+        guard let url = parts.url else {throw URLError(.badURL)}
+        var request = URLRequest(url:url)
+        if !legacy {request.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")}
+        let (data,response) = try await session.data(for:request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              let json = try JSONSerialization.jsonObject(with:data) as? JSON else {throw URLError(.badServerResponse)}
+        return json
+    }
+    func validate() async -> Bool {
+        (try? await get("configuration")["images"] as? JSON) != nil
+    }
+    static func searchTitle(_ item:MediaItem) -> (String,String)? {
+        var name = item.kind == "series" ? item.show : item.title
+        guard !name.contains("://"), !name.contains("/"), !name.contains("@"),
+              !name.contains("="), !name.contains("?"), name.count < 200 else{return nil}
+        var year = item.metadata["year"] ?? item.metadata["release-year"] ?? ""
+        if let r = name.range(of:#"[\[(](?:19|20)\d{2}[\])]"#,options:.regularExpression) {
+            year = String(name[r].dropFirst().dropLast())
+            name.removeSubrange(r)
+        }
+        name = name.replacingOccurrences(of:#"(?i)\s*[\[(| -]*(?:4K|UHD|FHD|HD|1080P|720P|2160P)[\]) ]*$"#,with:"",options:.regularExpression)
+            .trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !name.isEmpty else{return nil}
+        return (name,year.count == 4 && Int(year) != nil ? year:"")
+    }
+
+    func lookup(_ item:MediaItem, show:Bool) async throws -> TMDBInfo? {
+        guard ["series","movie"].contains(item.kind),let (name,year) = Self.searchTitle(item) else{return nil}
+        let type = item.kind == "series" ? "tv":"movie"
+        let episode = type == "tv" && !show && item.episode > 0
+        let explicit = type == "tv" ? item.metadata["tmdb-show-id"] ?? item.metadata["series-tmdb-id"] :
+            item.metadata["tmdb-id"] ?? item.metadata["tmdb_id"] ?? item.metadata["tmdb"]
+        let key = [type,name,year,explicit ?? "",episode ? "\(item.season)/\(item.episode)":"show"].joined(separator:"\n")
+        if let hit = cache[key] {return hit}
+        let dateKey = type == "tv" ? "first_air_date":"release_date"
+        let titleKey = type == "tv" ? "name":"title"
+        var id = explicit.flatMap(Int.init)
+        if id == nil {
+            var params = ["query":name,"include_adult":"false"]
+            if !year.isEmpty {params[type == "tv" ? "first_air_date_year":"primary_release_year"] = year}
+            let rows = try await get("search/"+type,params)["results"] as? [JSON] ?? []
+            let matches = rows.filter { row in
+                let names = [row[titleKey],row["original_"+titleKey]].compactMap{$0 as? String}
+                return names.contains{PosterIndex.simplified($0)==PosterIndex.simplified(name)} &&
+                    (year.isEmpty || String((row[dateKey] as? String ?? "").prefix(4)) == year)
+            }
+            guard matches.count == 1 else{return nil}
+            id = matches[0]["id"] as? Int
+        }
+        guard let id,id > 0 else{return nil}
+        let path = "\(type)/\(id)"
+        let base = try await get(path,["append_to_response":"credits"])
+        var detail = base
+        if episode {detail = try await get(path+"/season/\(item.season)/episode/\(item.episode)")}
+        let poster = base["poster_path"] as? String ?? ""
+        let valid = poster.range(of:#"^/[A-Za-z0-9_.-]+\.(jpg|png)$"#,options:.regularExpression) != nil
+        let score = detail["vote_average"] as? Double ?? 0
+        let people = (base["credits"] as? JSON)?["cast"] as? [JSON] ?? []
+        let info = TMDBInfo(id:id,type:type,title:detail[titleKey] as? String ?? name,
+            overview:detail["overview"] as? String ?? "",image:valid ? "https://image.tmdb.org/t/p/w500"+poster:"",
+            year:String((detail[episode ? "air_date":dateKey] as? String ?? "").prefix(4)),
+            rating:score > 0 ? String(format:"%.1f",score):"",
+            runtime:detail["runtime"] as? Int ?? (base["episode_run_time"] as? [Int])?.first ?? 0,
+            genres:(base["genres"] as? [JSON] ?? []).compactMap{$0["name"] as? String},
+            cast:Array(people.compactMap{$0["name"] as? String}.prefix(5)))
+        if cache.count >= 500 {cache.removeAll()}
+        cache[key] = info
+        return info
+    }
+}
