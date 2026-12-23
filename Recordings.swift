@@ -118,7 +118,7 @@ final class Recordings {
         args += ["-map","0:V:0","-map","0:a:0?","-sn","-dn","-map_metadata","-1",
                "-vf","scale=trunc(iw/2)*2:trunc(ih/2)*2","-pix_fmt","yuv420p","-c:v","libx264",
                "-preset","veryfast","-crf","19","-force_key_frames","expr:gte(t,n_forced*2)",
-               "-c:a","aac","-ac","2","-ar","48000","-b:a","160k","-movflags","+frag_keyframe+empty_moov+default_base_moof","-flush_packets","1",url(entry.id).path]
+               "-c:a","aac","-ar","48000","-b:a","384k","-movflags","+frag_keyframe+empty_moov+default_base_moof","-flush_packets","1",url(entry.id).path]
         process.arguments=["-progress","pipe:1","-nostats"] + args
         process.standardInput=session.input
         process.standardOutput = session.progress

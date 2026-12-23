@@ -163,7 +163,7 @@ final class MovieDownload {
         args += ["-i",source.isFileURL ? source.path:source.absoluteString,"-map","0:V:0","-map","0:a","-sn","-dn","-map_metadata","-1","-map_chapters","-1"]
         if reencode {args += ["-c:v","libx264","-preset","veryfast","-crf","20","-pix_fmt","yuv420p","-vf","scale=trunc(iw/2)*2:trunc(ih/2)*2"]}
         else {args+=["-c:v","copy"]}
-        args+=["-c:a","aac","-ac","2","-ar","48000","-b:a","192k","-movflags","+faststart",output.path]
+        args+=["-c:a","aac","-ar","48000","-b:a","384k","-movflags","+faststart",output.path]
         p.arguments=args;p.standardOutput=FileHandle.nullDevice;p.standardError=FileHandle.nullDevice
         p.terminationHandler={ [weak self] proc in
             guard let self else{return}

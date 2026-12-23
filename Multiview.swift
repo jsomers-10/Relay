@@ -12,6 +12,7 @@ final class ChannelPane:NSView {
     private let retry = NSButton(title:"Retry",target:nil,action:nil)
     private let label:NSTextField
     weak var owner:Multiview?
+    private var spatialAudio: SpatialAudio?
     private(set) var player:Handle?
     private(set) var native:AVPlayer?
     private var started = Date()
@@ -76,12 +77,14 @@ final class ChannelPane:NSView {
         status.stringValue="Connecting…"
         if let vlc=VLC.shared,let p=vlc.makePlayer(url,item.metadata){
             player=p
+            spatialAudio = vlc.spatialOutput(p,volume:0)
             vlc.attach(p,Unmanaged.passUnretained(video).toOpaque())
             applyAudio()
             if vlc.play(p) != 0 {failed()}
             applyAudio()
         }else{
             let av=AVPlayer(url:url)
+            av.currentItem?.allowedAudioSpatializationFormats = .monoStereoAndMultichannel
             native=av
             let surface=AVPlayerView(frame:video.bounds)
             surface.autoresizingMask=[.width,.height]
@@ -104,7 +107,10 @@ final class ChannelPane:NSView {
     }
     private func applyAudio(){
         let level=owner?.volume.floatValue ?? 0
-        if let p=player,let vlc=VLC.shared {
+        if let spatialAudio {
+            spatialAudio.renderer.isMuted = !audible
+            spatialAudio.renderer.volume = level / 100
+        } else if let p=player,let vlc=VLC.shared {
             vlc.muteAudio(p,audible ? 0:1)
             _=vlc.volume(p,audible ? Int32(level):0)
         }
@@ -143,13 +149,17 @@ final class ChannelPane:NSView {
         video.subviews.compactMap{$0 as? AVPlayerView}.forEach{$0.player=nil;$0.removeFromSuperview()}
         guard let p=player,let vlc=VLC.shared else{done?();return}
         player=nil
-        vlc.muteAudio(p,1)
+        let output = spatialAudio
+        spatialAudio = nil
+        output?.flush(stop:true)
+        if output == nil { vlc.muteAudio(p,1) }
         let address=UInt(bitPattern:p)
         // VLC synchronously detaches its drawable on the main thread.
-        DispatchQueue.global().async { [video] in
+        DispatchQueue.global().async { [video,output] in
             let handle=Handle(bitPattern:address)!
             vlc.stop(handle)
             vlc.release(handle)
+            withExtendedLifetime(output) {}
             DispatchQueue.main.async { _=video;done?() }
         }
     }
