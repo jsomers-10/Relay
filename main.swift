@@ -20,7 +20,7 @@ struct Source: Codable {
 }
 extension Source {
     // Called on the playlist reader queue for both library and history playback.
-    func remainingEpisodes(after current: MediaItem, reference: ((MediaItem) -> Void)? = nil) -> ArraySlice<MediaItem> {
+    func remainingEpisodes(after current: MediaItem) -> ArraySlice<MediaItem> {
         guard current.kind == "series", !current.show.isEmpty else { return [] }
         let entries: [MediaItem]
         if let catalog {
@@ -38,9 +38,6 @@ extension Source {
             return seen.insert(item.watchIdentity).inserted
         }.sorted { ($0.season, $0.episode) < ($1.season, $1.episode) }
         guard let index = ordered.firstIndex(where: { $0.watchIdentity == current.watchIdentity }) else { return [] }
-        if index+1 < ordered.count && ordered[index+1].season == current.season {
-            reference?(ordered[index+1])
-        } else if index > 0 { reference?(ordered[index-1]) }
         return ordered.suffix(from:index + 1)
     }
 }
@@ -593,7 +590,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             if let key=s.catalog{row["count"]=counts[key]}else{row["count"]=s.playlist.items.count}
             return row
         }
-        emit("setStatus",["sources":list,"accent":accent,"active":current,"view":defaults.string(forKey:"guideView") ?? "grid","hours":hours,"timeShiftMinutes":LiveTimeShift.minutes,"timeShiftDurations":LiveTimeShift.durations,"fastDownloads":defaults.bool(forKey:"fastDownloads"),"busy":Array(busy)])
+        emit("setStatus",["sources":list,"accent":accent,"active":current,"view":defaults.string(forKey:"guideView") ?? "grid","hours":hours,"showUpNext":showUpNext,"timeShiftMinutes":LiveTimeShift.minutes,"timeShiftDurations":LiveTimeShift.durations,"fastDownloads":defaults.bool(forKey:"fastDownloads"),"busy":Array(busy)])
         if reload {
             revision += 1
             let request=revision
@@ -733,6 +730,9 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             Timer.scheduledTimer(withTimeInterval:60,repeats:true){_ in self.automatic(false)}
         case "choose":current=key;state()
         case "view": defaults.set(a["value"]=="list" ? "list":"grid",forKey:"guideView");state(false)
+        case "upNext":
+            showUpNext = a["value"] != "hide"
+            state(false)
         case "timeShift":
             if let minutes = Int(a["value"] ?? "") { LiveTimeShift.minutes = minutes }
             state(false)
@@ -836,9 +836,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                 }else if let saved{playable=s.playlist.items.first{$0.watchIdentity==saved.watchIdentity}}
                 else{playable=s.playlist.items.first{$0.id==itemID}}
                 let match=playable
-                var adjacent: MediaItem?
-                let upcoming = op == "download" ? [] : match.map { s.remainingEpisodes(after:$0) { adjacent = $0 } } ?? []
-                let comparison = adjacent
+                let upcoming = op == "download" ? [] : match.map { s.remainingEpisodes(after:$0) } ?? []
                 DispatchQueue.main.async{
                     guard self.sources.contains(where:{$0.id==key && $0.catalog==s.catalog}) else{return}
                     guard var i=match,let u=URL(string:i.url),streamSchemes.contains(u.scheme?.lowercased() ?? ""),
@@ -848,7 +846,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                     if i.kind=="series",let poster=self.posterCache[s.catalog ?? key]?.cover(for:i){i.seriesPoster=poster}
                     if i.kind=="live",i.logo.isEmpty{i.logo=s.guide.logo(for:i)}
                     if op=="download"{self.beginDownload(i,u)}
-                    else{playMedia(u,title:i.title,metadata:i.metadata,live:i.kind=="live",ticket:WatchTicket(key,i,restart:a["restart"]=="true"),upcoming:upcoming,comparison:comparison)}
+                    else{playMedia(u,title:i.title,metadata:i.metadata,live:i.kind=="live",ticket:WatchTicket(key,i,restart:a["restart"]=="true"),upcoming:upcoming)}
                 }
             }
         default:break

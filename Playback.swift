@@ -67,13 +67,19 @@ private struct VLC {
 }
 
 private var activeTV: TVWindow?
+var showUpNext:Bool {
+    get { UserDefaults.standard.object(forKey:"showUpNext") as? Bool ?? true }
+    set {
+        UserDefaults.standard.set(newValue,forKey:"showUpNext")
+        activeTV?.refreshPreview()
+    }
+}
 func saveCurrentPlayback(){activeTV?.checkpoint(closing:true);activeTV?.timeShift?.stop()}
-func playMedia(_ url: URL, title: String, metadata: [String:String], live:Bool = false, ticket:WatchTicket?=nil, upcoming:ArraySlice<MediaItem> = [], comparison:MediaItem? = nil) {
+func playMedia(_ url: URL, title: String, metadata: [String:String], live:Bool = false, ticket:WatchTicket?=nil, upcoming:ArraySlice<MediaItem> = []) {
     activeTV?.window?.close()
     let tv = TVWindow(url, title, metadata,live)
     tv.ticket=ticket
     tv.upcoming=upcoming
-    tv.comparison=comparison
     activeTV = tv
     tv.showWindow(nil)
     tv.window?.makeKeyAndOrderFront(nil)
@@ -218,7 +224,11 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         }
         apply(controls)
         for type in [NSWindow.ButtonType.closeButton,.miniaturizeButton,.zoomButton]{
-            if let light=window?.standardWindowButton(type){apply(light)}
+            guard let light=window?.standardWindowButton(type) else {continue}
+            if normalWindow != nil && type != .closeButton {
+                light.isHidden = true
+                light.alphaValue = 0
+            } else { apply(light) }
         }
     }
     private func showControls(_ visible:Bool){
@@ -253,10 +263,23 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     // while the player moves between its normal and floating frames.
     let pip = NSButton()
     private let floatingSurface = FloatingSurface()
-    private var normalFrame:NSRect?
+    private var normalWindow:NSWindow?
     private var compactHidden:[NSView] = []
     private var pipAfterExit = false
     private var restoreFullScreen = false
+
+    private func movePlayback(from old:NSWindow,to new:NSWindow) {
+        let content = old.contentView
+        old.delegate = nil
+        old.contentView = nil
+        old.orderOut(nil)
+        window = new
+        new.title = old.title
+        new.contentView = content
+        new.delegate = self
+        new.acceptsMouseMovedEvents = true
+        new.makeKeyAndOrderFront(nil)
+    }
 
     @objc func togglePiP() {
         guard let w = window, !pipAfterExit else{return}
@@ -266,50 +289,59 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             w.toggleFullScreen(nil)
             return
         }
-        if let frame = normalFrame {
-            normalFrame = nil
-            w.level = .normal
-            w.collectionBehavior = [.fullScreenPrimary]
+        if let original = normalWindow {
+            normalWindow = nil
             floatingSurface.removeFromSuperview()
-            w.resizeIncrements = NSSize(width:1,height:1)
-            w.contentMinSize = NSSize(width:live ? 740:560,height:320)
-            w.setFrame(frame,display:true)
+            movePlayback(from:w,to:original)
             compactHidden.forEach { $0.isHidden = false }
             compactHidden.removeAll()
             controls.spacing = 12
             if restoreFullScreen {
                 restoreFullScreen = false
-                w.toggleFullScreen(nil)
+                original.toggleFullScreen(nil)
             }
         } else {
-            normalFrame = w.frame
+            normalWindow = w
             let visible = w.screen?.visibleFrame ?? w.frame
             compactHidden = controls.arrangedSubviews.filter {
-                ![toggle,seek,pip,captions.button,record].contains($0) && !$0.isHidden
+                ![toggle,nextEpisode,seek,pip,captions.button,record].contains($0) && !$0.isHidden
             }
             compactHidden.forEach { $0.isHidden = true }
             controls.spacing = 8
-            w.contentMinSize = NSSize(width:336,height:189)
-            w.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary]
-            w.level = .floating
-            if let host = w.contentView {
+            // macOS allows nonactivating panels to accompany another app
+            // in its own full-screen Space. Set this style at creation time.
+            let panel = NSPanel(contentRect:NSRect(x:visible.maxX-448,y:visible.minY+16,width:432,height:243),
+                                styleMask:[.titled,.closable,.resizable,.fullSizeContentView,.nonactivatingPanel],
+                                backing:.buffered,defer:false)
+            panel.isReleasedWhenClosed = false
+            panel.titlebarAppearsTransparent = true
+            panel.titleVisibility = .hidden
+            panel.titlebarSeparatorStyle = .none
+            panel.appearance = w.appearance
+            panel.backgroundColor = .black
+            panel.contentMinSize = NSSize(width:336,height:189)
+            panel.isFloatingPanel = true
+            panel.level = .floating
+            panel.hidesOnDeactivate = false
+            panel.collectionBehavior = [.canJoinAllSpaces,.canJoinAllApplications,.fullScreenAuxiliary,.stationary,.ignoresCycle]
+            panel.contentAspectRatio = NSSize(width:16,height:9)
+            movePlayback(from:w,to:panel)
+            if let host = panel.contentView {
                 floatingSurface.frame = host.bounds
                 floatingSurface.autoresizingMask = [.width,.height]
                 floatingSurface.activity = { [weak self] in self?.mouseActivity() }
                 host.addSubview(floatingSurface,positioned:.above,relativeTo:screenView)
             }
-            w.setFrame(NSRect(x:visible.maxX-448,y:visible.minY+16,width:432,height:243),display:true)
-            w.contentAspectRatio = NSSize(width:16,height:9)
         }
-        let label = normalFrame == nil ? "Picture in Picture" : "Return to player"
+        let label = normalWindow == nil ? "Picture in Picture" : "Return to player"
         pip.toolTip = label
-        pip.image = NSImage(systemSymbolName:normalFrame == nil ? "pip.enter":"pip.exit",accessibilityDescription:label)
+        pip.image = NSImage(systemSymbolName:normalWindow == nil ? "pip.enter":"pip.exit",accessibilityDescription:label)
         pip.setAccessibilityLabel(label)
-        w.standardWindowButton(.zoomButton)?.isEnabled = normalFrame == nil
+        applyOpacity(controls.alphaValue)
         mouseActivity()
     }
 
-    let introButton = NSButton()
+    let nextEpisode = NSButton()
     let nextPanel = NSView()
     let nextTime = NSTextField(labelWithString:"")
     let nextTitle = NSTextField(labelWithString:"")
@@ -317,45 +349,36 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     let playNext = NSButton()
     let cancelNext = NSButton()
     private var artwork:URLSessionDataTask?
-    private var scan:IntroScan?
-    var comparison:MediaItem?
-    var intro:Range<Double>?
     private var dismissed = false
     private var silentDeadline:Double?
-    private var promptBottom:[NSLayoutConstraint] = []
+    private var promptBottom:NSLayoutConstraint?
 
     private func installPrompts(_ host:NSView) {
-        func action(_ button:NSButton,_ title:String,_ symbol:String,_ selector:Selector) {
-            button.title = title
-            button.font = .systemFont(ofSize:13,weight:.semibold)
+        func action(_ button:NSButton,_ symbol:String,_ selector:Selector) {
             button.image = NSImage(systemSymbolName:symbol,accessibilityDescription:nil)
-            button.imageHugsTitle = true
-            button.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
+            button.imagePosition = .imageOnly
             button.isBordered = false
             button.target = self
             button.action = selector
             button.contentTintColor = .white
         }
-        action(introButton," Skip Intro","forward.end.fill",#selector(skipIntro))
-        action(playNext,"","play.fill",#selector(advanceNow))
-        action(cancelNext,"","xmark",#selector(cancelAutoplay))
+        action(playNext,"play.fill",#selector(advanceNow))
+        action(cancelNext,"xmark",#selector(cancelAutoplay))
         for (button,label) in [(playNext,"Play next episode"),(cancelNext,"Cancel autoplay")] {
             button.toolTip = label
             button.setAccessibilityLabel(label)
         }
-        for panel in [introButton,nextPanel] {
-            panel.translatesAutoresizingMaskIntoConstraints = false
-            panel.wantsLayer = true
-            panel.layer?.backgroundColor = NSColor(calibratedRed:0.065,green:0.075,blue:0.09,alpha:0.96).cgColor
-            panel.layer?.cornerRadius = 10
-            panel.layer?.borderColor = NSColor.white.withAlphaComponent(0.12).cgColor
-            panel.layer?.borderWidth = 1
-            host.addSubview(panel)
-            panel.isHidden = true
-            let bottom = panel.bottomAnchor.constraint(equalTo:controls.topAnchor,constant:-16)
-            promptBottom.append(bottom)
-            NSLayoutConstraint.activate([bottom,panel.trailingAnchor.constraint(equalTo:host.trailingAnchor,constant:-16)])
-        }
+        nextPanel.translatesAutoresizingMaskIntoConstraints = false
+        nextPanel.wantsLayer = true
+        nextPanel.layer?.backgroundColor = NSColor(calibratedRed:0.065,green:0.075,blue:0.09,alpha:0.96).cgColor
+        nextPanel.layer?.cornerRadius = 10
+        nextPanel.layer?.borderColor = NSColor.white.withAlphaComponent(0.12).cgColor
+        nextPanel.layer?.borderWidth = 1
+        host.addSubview(nextPanel)
+        nextPanel.isHidden = true
+        let bottom = nextPanel.bottomAnchor.constraint(equalTo:controls.topAnchor,constant:-16)
+        promptBottom = bottom
+        NSLayoutConstraint.activate([bottom,nextPanel.trailingAnchor.constraint(equalTo:host.trailingAnchor,constant:-16)])
         nextTime.font = .monospacedDigitSystemFont(ofSize:12,weight:.medium)
         nextTime.textColor = .lightGray
         nextTitle.font = .systemFont(ofSize:13,weight:.semibold)
@@ -369,7 +392,6 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             nextPanel.addSubview(view)
         }
         NSLayoutConstraint.activate([
-            introButton.widthAnchor.constraint(equalToConstant:128),introButton.heightAnchor.constraint(equalToConstant:40),
             nextPanel.widthAnchor.constraint(equalToConstant:304),nextPanel.heightAnchor.constraint(equalToConstant:76),
             nextArt.leadingAnchor.constraint(equalTo:nextPanel.leadingAnchor,constant:12),
             nextArt.centerYAnchor.constraint(equalTo:nextPanel.centerYAnchor),
@@ -389,15 +411,20 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func prepareEpisode() {
-        guard let item = ticket?.item, item.kind == "series" else{return}
-        scan?.cancel()
-        scan = nil
-        intro = nil
+        guard ticket?.item.kind == "series" else{return}
         silentDeadline = nil
         dismissed = false
+        nextEpisode.isHidden = upcoming.isEmpty
+        nextEpisode.isEnabled = !upcoming.isEmpty
+        refreshPreview()
+    }
+
+    func refreshPreview() {
         artwork?.cancel()
+        artwork = nil
         nextPanel.isHidden = true
-        introButton.isHidden = true
+        silentDeadline = nil
+        guard showUpNext, let item = ticket?.item, item.kind == "series" else {return}
         if let next = upcoming.first {
             nextTitle.stringValue = next.title.isEmpty ? "S\(next.season) E\(next.episode)" : next.title
             nextTitle.toolTip = nextTitle.stringValue
@@ -415,23 +442,11 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         }
     }
 
-    private func prompts(_ position:Int64,_ total:Int64,_ state:Int32,_ seekable:Bool) {
-        guard ticket?.item.kind == "series", !switchingEpisode else{return}
-        let seconds = Double(position)/1000
-        if seconds >= 150, scan != nil {
-            scan?.cancel()
-            scan = nil
-        }
-        if scan == nil, intro == nil, state == 3, seekable, seconds > 0.5, seconds < 150, total > 180000,
-           let item = ticket?.item, let other = comparison ?? upcoming.first {
-            let job = IntroScan()
-            scan = job
-            job.compare(item,with:other) { [weak self] range in self?.intro = range }
-        }
+    private func prompts(_ position:Int64,_ total:Int64,_ state:Int32) {
+        guard ticket?.item.kind == "series", !switchingEpisode, showUpNext else{return}
         let active = (state == 3 || state == 4) && !captions.menuVisible
         let lift = captions.panel.isHidden ? 16 : max(16,captions.panel.frame.maxY - 36)
-        for bottom in promptBottom { bottom.constant = -min(lift,max(16,screenView.bounds.height-136)) }
-        introButton.isHidden = !(active && seekable && intro?.contains(seconds) == true)
+        promptBottom?.constant = -min(lift,max(16,screenView.bounds.height-136))
         guard active, !dismissed, !upcoming.isEmpty, total > 0 else {nextPanel.isHidden = true;return}
         let left = silentDeadline.map { max(0,$0-CACurrentMediaTime()) } ?? Double(total-position)/1000
         nextPanel.isHidden = left > 15 || total < 30000
@@ -440,13 +455,11 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         }
     }
 
-    @objc func skipIntro() {
-        guard let intro, intro.contains(seek.doubleValue/1000), seek.isEnabled else{return}
-        seek.doubleValue = intro.upperBound*1000
-        scrub()
-        introButton.isHidden = true
+    @objc func advanceNow() {
+        guard !switchingEpisode, !upcoming.isEmpty else{return}
+        dismissed = false
+        playbackEnded()
     }
-    @objc func advanceNow() { playbackEnded() }
     @objc func cancelAutoplay() {
         dismissed = true
         silentDeadline = nil
@@ -578,6 +591,10 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             controls.addArrangedSubview(b)
         }
         button(toggle,"pause.fill","Play or pause (Space)",#selector(togglePlay))
+        if ticket?.item.kind == "series" {
+            button(nextEpisode,"forward.end.fill","Next episode",#selector(advanceNow))
+            nextEpisode.setAccessibilityLabel("Next episode")
+        }
         if timeShift != nil {
             button(rewindButton,"gobackward.15","Rewind 15 seconds (Left Arrow)",#selector(rewindLive))
             button(forwardButton,"goforward.15","Fast-forward 15 seconds (Right Arrow)",#selector(forwardLive))
@@ -720,9 +737,8 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         if next.seriesPoster == nil { next.seriesPoster = completed.item.seriesPoster }
         lastPicture = nil
         switchingEpisode = true
+        nextEpisode.isEnabled = false
         nextPanel.isHidden = true
-        introButton.isHidden = true
-        scan?.cancel()
         status.stringValue = "Loading next episode…"
         seek.isEnabled = false
         pendingSeek = nil
@@ -738,7 +754,6 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             self.playing = false
             self.switchingEpisode = false
             self.seek.doubleValue = 0
-            self.comparison = self.upcoming.first?.season == next.season ? self.upcoming.first : completed.item
             self.prepareEpisode()
             self.startDirect()
         }
@@ -802,6 +817,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             let state=v.state(p)
             if state != 3 { lastPicture = nil; silentDeadline = nil }
             if !closing, state == 3, !dismissed, !upcoming.isEmpty, reachedVideoEnd(v,p) {
+                if !showUpNext { playbackEnded(); return }
                 let now = CACurrentMediaTime()
                 if let deadline = silentDeadline {
                     if now >= deadline { playbackEnded(); return }
@@ -866,7 +882,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         }else{return}
         let position = Int64(displayedPosition(Double(actual)/1000) * 1000)
         let t = total > 0 ? min(total, position) : position
-        prompts(t,total,state,canSeek)
+        prompts(t,total,state)
         seek.isEnabled = total > 0 && canSeek
         seek.maxValue = Double(max(1,total))
         seek.doubleValue = Double(t)
@@ -990,7 +1006,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             return
         }
         guard let p = player, let v = VLC.shared else {return}
-        if v.state(p) >= 5 { playMedia(url,title:window?.title ?? "",metadata:metadata,live:live,ticket:ticket.map{WatchTicket($0.source,$0.item)},upcoming:upcoming,comparison:comparison) }
+        if v.state(p) >= 5 { playMedia(url,title:window?.title ?? "",metadata:metadata,live:live,ticket:ticket.map{WatchTicket($0.source,$0.item)},upcoming:upcoming) }
         else { v.pause(p) }
     }
     @objc func expand() { window?.toggleFullScreen(nil) }
@@ -1038,7 +1054,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     }
     func windowWillClose(_ notification: Notification) {
         closed=true
-        scan?.cancel()
+        normalWindow = nil
         artwork?.cancel()
         record.finish()
         timeShift?.stop();timeShift=nil
