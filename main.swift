@@ -766,6 +766,35 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
         let key=a["id"] ?? current
         let src=sources.first{$0.id==key}
         switch op {
+        case "searchPeople", "personProfile":
+            searchTask?.cancel()
+            guard let token = a["token"], let client = tmdb else { return }
+            let library = sources
+            searchTask = Task { @MainActor in
+                do {
+                    var payload: [String:Any] = ["token":token]
+                    if op == "searchPeople" {
+                        guard let query = a["query"], !query.isEmpty else { return }
+                        let page = max(1,Int(a["page"] ?? "") ?? 1)
+                        let (people, more) = try await client.people(query,page:page)
+                        payload["people"] = String(decoding:try encode(people),as:UTF8.self)
+                        payload["more"] = more
+                        payload["page"] = page
+                    } else {
+                        guard let id = Int(a["person"] ?? ""), id > 0 else { return }
+                        let (actor, credits) = try await client.profile(id)
+                        let movies = try await self.librarySearch.results(library,query:actor.name,kind:"movie",metadata:credits)
+                        payload["actor"] = String(decoding:try encode(actor),as:UTF8.self)
+                        payload["movies"] = String(decoding:try encode(movies),as:UTF8.self)
+                    }
+                    guard self.tmdb === client, !Task.isCancelled else { return }
+                    self.emit("peopleResults",payload)
+                } catch {
+                    if !Task.isCancelled {
+                        self.emit("peopleResults",["token":token,"error":"Couldn’t load TMDB details. Press Return to retry."])
+                    }
+                }
+            }
         case "searchLibrary":
             searchTask?.cancel()
             guard let token = a["token"], let query = a["query"], !query.isEmpty else { return }

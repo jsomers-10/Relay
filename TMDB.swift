@@ -205,3 +205,46 @@ extension TMDB {
         return matches
     }
 }
+
+struct TMDBPerson: Encodable {
+    let id: Int
+    let name, portrait, knownFor, biography: String
+}
+
+extension TMDB {
+    private func person(_ row: JSON) -> TMDBPerson? {
+        guard let id = row["id"] as? Int, id > 0, let name = row["name"] as? String else { return nil }
+        let path = row["profile_path"] as? String ?? ""
+        let valid = path.range(of:#"^/[A-Za-z0-9_-]+\.(jpg|png)$"#,options:.regularExpression) != nil
+        let works = (row["known_for"] as? [JSON] ?? []).compactMap { work in
+            work["title"] as? String ?? work["name"] as? String
+        }
+        return TMDBPerson(id:id, name:name, portrait:valid ? "https://image.tmdb.org/t/p/w185"+path : "",
+                          knownFor:works.isEmpty ? row["known_for_department"] as? String ?? "" : works.joined(separator:" · "),
+                          biography:row["biography"] as? String ?? "")
+    }
+
+    func people(_ query: String, page: Int) async throws -> ([TMDBPerson], Bool) {
+        let response = try await get("search/person",["query":query,"include_adult":"false","page":String(page)])
+        let rows = response["results"] as? [JSON] ?? []
+        return (rows.compactMap(person), page < min(500,response["total_pages"] as? Int ?? 1))
+    }
+
+    func profile(_ id: Int) async throws -> (TMDBPerson,[MetadataMatch]) {
+        let response = try await get("person/\(id)",["append_to_response":"movie_credits"])
+        guard let actor = person(response), actor.id == id,
+              let credits = response["movie_credits"] as? JSON,
+              let cast = credits["cast"] as? [JSON] else { throw URLError(.badServerResponse) }
+        var matches = [MetadataMatch]()
+        for movie in cast {
+            guard let movieID = movie["id"] as? Int else { continue }
+            let year = String((movie["release_date"] as? String ?? "").prefix(4))
+            for field in ["title","original_title"] {
+                guard let name = movie[field] as? String, !name.isEmpty else { continue }
+                matches.append(MetadataMatch(kind:"movie",title:name,year:year,
+                    reason:movie["character"] as? String ?? "",id:movieID))
+            }
+        }
+        return (actor,matches)
+    }
+}
