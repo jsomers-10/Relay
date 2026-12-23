@@ -1,3 +1,4 @@
+import Security
 import WebKit
 import AppKit
 
@@ -391,7 +392,48 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
     var jobs=[MovieDownload]()
     private var counts=[String:Int]()
     private lazy var watchlist = Watchlist(folder:root)
-    private lazy var tmdb:TMDB? = defaults.bool(forKey:"tmdbConnected") ? TMDBKey.read().map { TMDB($0) } : nil
+    private var tmdb:TMDB?
+    private var tmdbUnavailable = false
+    private var readingKey = false
+
+    // Keychain is authoritative. A saved preference can be missing after an
+    // update, and a locked Keychain must never be cached as a disconnection.
+    private func restoreTMDB(connect:Bool = false, retry:Bool = true) {
+        guard tmdb == nil,!readingKey else{return}
+        readingKey = true
+        defer {readingKey = false}
+        let previous = tmdbUnavailable
+        switch TMDBKey.read() {
+        case .saved(let value):
+            tmdb = TMDB(value)
+            tmdbUnavailable = false
+            defaults.set(true,forKey:"tmdbConnected")
+        case .missing:
+            tmdbUnavailable = !connect && defaults.bool(forKey:"tmdbConnected")
+            if connect {defaults.removeObject(forKey:"tmdbConnected");connectTMDB()}
+        case .unavailable(let status):
+            tmdbUnavailable = true
+            if status == errSecUserCanceled || status == errSecAuthFailed {
+                notice("Allow Relay to access your TMDB key in Keychain, then try Connect again.")
+                if started {emit("tmdbState",["connected":false,"unavailable":true,"quiet":true])}
+                return
+            }
+            if connect {notice("Unlock your login keychain, then try Connect again.")}
+        }
+        if tmdbUnavailable && retry && !connect {
+            DispatchQueue.main.asyncAfter(deadline:.now()+3) { [weak self] in
+                guard let self,self.tmdbUnavailable else{return}
+                self.restoreTMDB(retry:false)
+            }
+        }
+        if started && (tmdb != nil || previous != tmdbUnavailable) {
+            emit("tmdbState",["connected":tmdb != nil,"unavailable":tmdbUnavailable,"quiet":!connect || tmdb == nil])
+        }
+    }
+
+    @objc private func retryTMDB(_ notification:Notification) {
+        if tmdbUnavailable {restoreTMDB(retry:false)}
+    }
 
     func sendWatchlist() {
         let rows = watchlist.entries.filter { entry in sources.contains{$0.id == entry.source} }
@@ -419,6 +461,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             Task { @MainActor in
                 guard await client.validate() else {self.notice("Couldn’t connect to TMDB. Check your key and connection.");return}
                 guard TMDBKey.save(value) else {self.notice("Couldn’t save the key in Keychain.");return}
+                self.tmdbUnavailable = false
                 self.tmdb = client
                 self.defaults.set(true,forKey:"tmdbConnected")
                 self.emit("tmdbState",["connected":true])
@@ -572,6 +615,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
         if !window.isVisible { updater.check(automatic:true) }
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
+        restoreTMDB()
         sendRecordings()
         showDownloads()
         return false
@@ -625,7 +669,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             if let key=s.catalog{row["count"]=counts[key]}else{row["count"]=s.playlist.items.count}
             return row
         }
-        emit("setStatus",["tmdb":tmdb != nil,"sources":list,"accent":accent,"active":current,"view":defaults.string(forKey:"guideView") ?? "grid","hours":hours,"showUpNext":showUpNext,"timeShiftMinutes":LiveTimeShift.minutes,"timeShiftDurations":LiveTimeShift.durations,"fastDownloads":defaults.bool(forKey:"fastDownloads"),"busy":Array(busy)])
+        emit("setStatus",["tmdb":tmdb != nil,"tmdbUnavailable":tmdbUnavailable,"sources":list,"accent":accent,"active":current,"view":defaults.string(forKey:"guideView") ?? "grid","hours":hours,"showUpNext":showUpNext,"timeShiftMinutes":LiveTimeShift.minutes,"timeShiftDurations":LiveTimeShift.durations,"fastDownloads":defaults.bool(forKey:"fastDownloads"),"busy":Array(busy)])
         if reload {
             sendWatchlist()
             revision += 1
@@ -731,7 +775,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             defaults.set(value,forKey:"relayAccent");tintLogo()
         case "editSource":
             if let s=src{emit("editSource",["id":s.id,"url":s.url,"epg":s.epg,"name":s.name,"direct":s.direct==true])}
-        case "tmdbConnect":connectTMDB()
+        case "tmdbConnect":restoreTMDB(connect:true)
         case "tmdbSetup":
             NSWorkspace.shared.open(URL(string:"https://www.themoviedb.org/settings/api")!)
         case "tmdbPage":
@@ -740,6 +784,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             if let url=URL(string:"https://www.themoviedb.org/\(kind)/\(id)"){NSWorkspace.shared.open(url)}
         case "tmdbDisconnect":
             guard TMDBKey.save(nil) else {notice("Couldn’t remove the key from Keychain.");return}
+            tmdbUnavailable = false
             tmdb = nil
             defaults.removeObject(forKey:"tmdbConnected")
             emit("tmdbState",["connected":false])
@@ -800,6 +845,8 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             emit("setWindowLayout",["compact":windowGrip?.compact ?? false])
             sendHistory();sendRecordings()
             if started {state();return}
+            NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(retryTMDB(_:)),name:NSWorkspace.sessionDidBecomeActiveNotification,object:nil)
+            restoreTMDB()
             started=true
             try? fm.createDirectory(at:root,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
             let dec=JSONDecoder(); dec.dateDecodingStrategy = .millisecondsSince1970

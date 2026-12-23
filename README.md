@@ -14,7 +14,7 @@ Each channel uses a separate connection. Check your provider’s simultaneous st
 
 ## TMDB
 
-Choose **Settings → General → TMDB → Connect** and enter your own [TMDB API Read Access Token or v3 API key](https://www.themoviedb.org/settings/api). Relay verifies it and saves it in macOS Keychain. Disconnect removes it. This is optional and independent of Watchlist.
+Choose **Settings → General → TMDB → Connect** and enter your own [TMDB API Read Access Token or v3 API key](https://www.themoviedb.org/settings/api). Relay verifies it and saves it in macOS Keychain. Relay restores the key on launch. If Settings shows **Keychain unavailable**, unlock your login keychain and choose **Connect** to retry. After an update, macOS may ask you to allow Relay to access the saved key again. **Disconnect** removes it. This is optional and independent of Watchlist.
 
 When connected, opening a movie, show or episode looks up its poster, overview, rating, genres, runtime and cast where available. Select the TMDB rating to open the corresponding title on TMDB. Relay sends the title or TMDB ID and relevant year, season and episode numbers. Results are cached in memory. If a match is ambiguous or unavailable, Relay keeps the playlist details. See the [TMDB API usage and attribution requirements](https://developer.themoviedb.org/docs/faq).
 
