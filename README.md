@@ -4,11 +4,11 @@ Open Relay.app and choose **Add playlist**. Enter a name and a link or browse fo
 
 ## Search all playlists
 
-Press **⌘K** or click the magnifying glass in the header. Type a title or channel name, then use the arrow keys and Return to open a result. Relay matches accents and common spelling mistakes, groups episodes by show and lists the playlist for each match. **⌘F** filters the current section.
+Press **⌘K** or click the magnifying glass in the header. Type a title or channel name, then select a result. Relay matches accents and common spelling mistakes, groups episodes by show and lists the playlist for each match. **⌘F** filters the current section.
 
-With TMDB connected, enter an actor, director, genre or year and press **Return** in the search field. You can combine a name or genre with a year. This sends the query to TMDB and matches the results to movies and shows in your playlists. General credit searches cover the first three people returned. Genre and year searches cover up to three pages of popular titles per media type. Matching by title and year can miss alternate names or confuse remakes when a playlist omits the year.
+With TMDB connected, **All** and **People** automatically send search text to TMDB after a brief pause to suggest people with portraits. To search credits, genres or years, submit the query in **All**. You can combine a name or genre with a year. This sends the query to TMDB and matches the results to movies and shows in your playlists. General credit searches cover the first three people returned. Genre and year searches cover up to three pages of popular titles per media type. Matching by title and year can miss alternate names or confuse remakes when a playlist omits the year.
 
-Choose **People**, type a name and press **Return** to search TMDB. Select a person to see their portrait, biography and movie roles matched to your playlists. Click a movie to open it or choose **← People** to return to the list.
+Choose **People** and start typing a name to see more matches. Select a person to see their portrait, biography and movie roles matched to your playlists. Click a movie to open it or choose **← People** to return to the list.
 
 ## Watchlist
 
@@ -70,7 +70,7 @@ Starting with Relay 2.4.3, updates work without a GitHub account or GitHub CLI. 
 
 Choose **Settings → General → Live TV layout** to switch between Guide and List. Relay remembers the last choice on this Mac.
 
-Press **⌘F** to search the current section and group. Press Escape in the field to clear it. In a library dropdown, type the start of a name or use the arrow keys and Return. Escape closes the dropdown.
+Press **⌘F** to search the current section and group. Press Escape in the field to clear it. In a library dropdown, type the start of a name or navigate with the arrow keys. Escape closes the dropdown.
 
 ## Captions
 
