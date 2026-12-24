@@ -9,13 +9,14 @@ private struct WatchEntry: Codable {
     var position:Double
     var duration:Double
     var superseded: Bool?
+    var recommended: Bool?
     var seriesKey: String? {
         guard item.kind == "series" else { return nil }
         let name = item.show.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").lowercased()
         return name.isEmpty ? nil : name
     }
     var row:[String:Any] {
-        ["id":id,"source":source,"kind":item.kind,"title":item.title,"show":item.show,
+        ["recommended":recommended == true,"id":id,"source":source,"kind":item.kind,"title":item.title,"show":item.show,
          "season":item.season,"episode":item.episode,"cover":item.seriesPoster ?? item.cover,
          "logo":item.logo,"year":item.metadata["year"] ?? "","description":item.description,"position":position,"duration":duration]
     }
@@ -95,6 +96,20 @@ final class WatchHistory {
                 }
             }
         } else { return }
+        persist()
+    }
+    func recommend(_ next: MediaItem, after ticket: WatchTicket) {
+        guard !removed.contains(ticket.source), next.kind == "series" else { return }
+        ticket.finish()
+        var item = next
+        item.raw = ""
+        if item.seriesPoster == nil { item.seriesPoster = ticket.item.seriesPoster }
+        var entry = WatchEntry(source:ticket.source,item:item,position:0,duration:0,recommended:true)
+        if let index = entries.firstIndex(where: { $0.source == ticket.source && $0.item.watchIdentity == item.watchIdentity }) {
+            entry = entries.remove(at:index)
+            entry.superseded = false
+        }
+        entries.insert(entry,at:0)
         persist()
     }
     private func persist(){

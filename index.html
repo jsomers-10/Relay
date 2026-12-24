@@ -134,13 +134,10 @@ dialog .choice{width:100%;max-width:none;height:40px;background:#101419}
 .picker button svg{width:16px;color:var(--blue);margin-left:auto}
 .search{display:flex;align-items:center;padding:0 8px 0 12px;gap:8px;color:var(--muted);width:clamp(142px,19vw,296px);cursor:text}
 .search:focus-within>svg{color:var(--blue)}
-#find{appearance:none;-webkit-appearance:none;flex:1;width:0;height:32px;padding:0;outline:none;background:transparent;color:var(--ink);caret-color:var(--blue)}
-#find::placeholder{color:#98a4b4}
 .search button{width:24px;height:24px;padding:0;background:#394452;color:#e7eef7;border-radius:50%}
 .search button:hover{background:#52647b}
 .search button svg{width:14px}
 .search kbd{font:12px -apple-system;color:var(--sub);padding:2px 4px;border:1px solid #394350;border-radius:4px;white-space:nowrap}
-#find:placeholder-shown+button,#find:not(:placeholder-shown)~kbd{display:none}
 #viewSetting{display:flex;margin:8px 0 20px;padding:4px;background:#101419;border:1px solid var(--line)}
 #viewSetting button{flex:1;height:36px}
 #viewSetting .sel{background:#25415f;color:#cae6ff}
@@ -264,9 +261,9 @@ dialog:has(#preferences){width:600px;max-height:94vh}
 #updatePrompt p{line-height:1.5}
 #updatePrompt .actions{justify-content:flex-end}
 #preferences .top{padding-bottom:20px;border-bottom:1px solid var(--line);margin-bottom:20px}
-#upNextSetting{margin:20px 0;gap:16px}
-#upNextSetting small{display:block;margin-top:4px;font-size:13px;color:var(--sub)}
-#upNextSetting button{width:68px;justify-content:center}
+:is(#upNextSetting,#previewSetting){margin:20px 0;gap:16px}
+:is(#upNextSetting,#previewSetting) small{display:block;margin-top:4px;font-size:13px;color:var(--sub)}
+:is(#upNextSetting,#previewSetting) button{width:68px;justify-content:center}
 #preferences h3{font-size:16px}
 #preferences .tabs button{height:32px}
 dialog:has(#preferences) > .actions{z-index:2;position:sticky;bottom:-24px;background:#191e25;padding:16px 4px 20px;margin-inline:-4px;margin-bottom:-24px}
@@ -489,9 +486,6 @@ document.addEventListener('pointerdown',e=>{if(picker&&!picker.pop.contains(e.ta
 window.addEventListener('resize',()=>closePicker())
 modal.addEventListener('close',()=>closePicker())
 modal.addEventListener('scroll',()=>closePicker())
-function clearSearch(){
- const input=$('find');input.value='';query='';input.focus();pageAt()
-}
 function viewButtons(){
  return ['grid','list'].map(k=>`<button aria-pressed="${mode==k}" class="${mode==k?'sel':''}" onclick="setView('${k}')">${icon(k)}${k=='grid'?'Guide':'List'}</button>`).join('')
 }
@@ -559,9 +553,9 @@ function recordingState(v){
   })
  }else if(homeOpen)home()
 }
-function openHome(){
+function openHome(){stopPreview();
  multi=null
- clearTimeout(debounce);homeOpen=true;recordingsOpen=false;watchOpen=false;pendingSaved=null;selected=program=null;header();home()
+ homeOpen=true;recordingsOpen=false;watchOpen=false;pendingSaved=null;selected=program=null;header();home()
 }
 function watchRecent(n,restart=false){
  const i=recent[n]
@@ -569,6 +563,11 @@ function watchRecent(n,restart=false){
 }
 function resumeCard(i){
  const n=recent.indexOf(i)
+ if(i.recommended){
+  return `<article class="resumeCard"><button onclick="watchRecent(${n})" class="playCard">${seriesArt(i)}
+  <div class="grow"><small class="ell">${esc(subTitle(i))}</small><h3>${esc(i.show||i.title)}</h3>
+  <div class="ell meta">${esc(sourceName(i.source))}</div><div class="row blue">${icon('play')}Play next episode</div></div></button></article>`
+ }
  const ratio=i.duration?Math.min(100,100*i.position/i.duration):0
  const left=i.duration?runtime(Math.max(0,i.duration-i.position))+' left':runtime(i.position)+' watched'
  return `<article class="resumeCard"><button onclick="watchRecent(${n})" class="playCard" title="${esc(i.show||i.title)} · ${esc(subTitle(i))} · Resume at ${runtime(i.position)}">${i.kind==='series'?seriesArt(i):art(i)}<div class="grow"><small class="ell">${esc(subTitle(i))}</small><h3>${esc(i.show||i.title)}</h3><div class="ell meta">${esc(sourceName(i.source))}</div>${i.description?'<p class="homePlot">'+esc(i.description)+'</p>':''}<div class="track"><div style="width:${ratio}%"></div></div><div class="row blue">${icon('play')}${left}</div></div></button><button class="restart clear" onclick="watchRecent(${n},true)" aria-label="Start over" title="Start over">${icon('reload')}</button></article>`
@@ -720,6 +719,13 @@ function tmdbReady({token,json}){
  target.innerHTML=`${t.title&&t.title!==heading?.textContent?`<strong>${esc(t.title)}</strong>`:''}
  <div class="row"><span class="grow">${esc(meta.join(' · '))}</span><button class="clear blue" title="View on TMDB" onclick="send('tmdbPage',{type:'${t.type}',number:'${t.id}'})">TMDB${t.rating?' · '+esc(t.rating)+'/10':''}${icon('right')}</button></div>
  ${t.cast.length?`<div class="cast">Cast · ${esc(t.cast.join(', '))}</div>`:''}`
+ if(t.trailer){
+  const trailer=document.createElement('button')
+  trailer.innerHTML=icon('play')+'Trailer'
+  trailer.title='Open trailer on '+t.trailer.site
+  trailer.onclick=()=>send('trailer',t.trailer)
+  target.querySelector('.row').insertBefore(trailer,target.querySelector('button'))
+ }
  if(t.image){
   tmdbArt.set(posterKey(active,plot.dataset.key),t.image)
   const old=modal.querySelector('.art')
@@ -767,7 +773,7 @@ function home(){
  if($('last'))$('last').scrollLeft=liveX
 }
 function findPoint(i){
- return recent.find(r=>r.source==active&&r.kind==i.kind&&(i.kind=='series'&&i.episode?r.show==i.show&&r.season==i.season&&r.episode==i.episode:r.title==i.title&&r.year==(i.metadata.year||'')))
+ return recent.find(r=>!r.recommended&&r.source==active&&r.kind==i.kind&&(i.kind=='series'&&i.episode?r.show==i.show&&r.season==i.season&&r.episode==i.episode:r.title==i.title&&r.year==(i.metadata.year||'')))
 }
 function describe(i,show=false){
  const target=$('synopsis')
@@ -825,7 +831,7 @@ function accentControls(){
 }
 
 function closeBox(){detailListing=null;closePicker();document.body.append($('toast'));modal.close()}
-function box(html){document.body.append($('toast'));closePicker();modal.innerHTML=html;choices(modal);modal.showModal();modal.scrollTop=0;updateGrip()}
+function box(html){stopPreview();document.body.append($('toast'));closePicker();modal.innerHTML=html;choices(modal);modal.showModal();modal.scrollTop=0;updateGrip()}
 modal.oncancel=()=>document.body.append($('toast'))
 modal.onclick=e=>{if(e.target==modal && (e.clientX<modal.offsetLeft||e.clientX>modal.offsetLeft+modal.offsetWidth||e.clientY<modal.offsetTop||e.clientY>modal.offsetTop+modal.offsetHeight))closeBox()}
 let stars=new Set(),pendingFavorites=false,jobs=[]
@@ -874,9 +880,8 @@ function downloadState(v){
 function saved(){closeBox()}
 function picked({field,url}){$(field).value=url}
 function setStatus(s){state=s;mode=s.view=='list'?'list':'grid';theme(s.accent||"#79baff");header();refreshSources();if($('save')){$('save').disabled=editID?s.busy.includes(editID):s.busy.some(id=>!s.sources.some(x=>x.id==id));$('save').textContent=$('save').disabled?'Loading…':'Save playlist'}}
-let userPicked=false,debounce,episodeItems=[],episodeParent=0
+let userPicked=false,episodeItems=[],episodeParent=0
 function pageAt(offset=0){
- clearTimeout(debounce)
  if(data?.page)send('page',{kind,group,query,offset:String(offset),id:active})
  else render()
 }
@@ -1179,12 +1184,46 @@ function searchTitle({id,token,json}){
  openItem(-1)
 }
 function header(){
- const focused=document.activeElement?.id=='find'
- const cursor=focused?document.activeElement.selectionStart:0
  $('leading').innerHTML=`<button type="button" class="brand" title="Home" aria-label="Relay Home" onclick="openHome()"><svg viewBox="1 0 30 30" style="fill:currentColor;stroke:none"><rect x="1" y="3" width="26" height="5" rx="2"/><rect x="1" y="13" width="16" height="5" rx="2"/><rect x="1" y="23" width="10" height="5" rx="2"/><path fill="white" d="M20 14l10 7-10 7z"/></svg>Relay</button>`+(data&&!homeOpen?`<nav>${[['live','Live TV'],['movie','Movies'],['series','TV shows']].map(([k,t])=>btn(t,"tab('"+k+"')",kind==k?'sel':'',k)).join('')}</nav>`:'')
- $('trailing').innerHTML=(data?(homeOpen?'<div class="push"></div>':`<div class="search push" role="search" onclick="$('find').focus()">${icon('search')}<input id="find" type="text" role="searchbox" aria-label="Search" spellcheck="false" autocomplete="off" onkeydown="if(event.key=='Escape'){event.preventDefault();clearSearch()}" placeholder="Search" value="${esc(query)}" oninput="query=this.value;clearTimeout(debounce);debounce=setTimeout(()=>pageAt(),180)"><button type="button" aria-label="Clear search" onclick="clearSearch()">${icon('close')}</button><kbd>⌘F</kbd></div>`)+`<select aria-label="Playlist" id="source" onchange="send('choose',{id:this.value})">${options(state.sources.map(s=>[s.id,s.name]),state.active)}</select>${btn('','edit()','clear','add','Add playlist')}`:'<div class="push"></div>')+btn('',"universalSearch()",'clear','search','Search all playlists (⌘K)')+`<button id="downloads" title="Downloads" aria-label="Downloads" class="clear ${jobs.some(j=>j.running)?'working':''}" onclick="downloads()">${icon('download')}</button>`+btn('','settings()','clear','settings','Settings')
+ $('trailing').innerHTML=(data?'<div class="push"></div>'+`<select aria-label="Playlist" id="source" onchange="send('choose',{id:this.value})">${options(state.sources.map(s=>[s.id,s.name]),state.active)}</select>${btn('','edit()','clear','add','Add playlist')}`:'<div class="push"></div>')+btn('',"universalSearch()",'clear','search','Search all playlists (⌘K)')+`<button id="downloads" title="Downloads" aria-label="Downloads" class="clear ${jobs.some(j=>j.running)?'working':''}" onclick="downloads()">${icon('download')}</button>`+btn('','settings()','clear','settings','Settings')
  choices($('head'));updateGrip()
- if(focused){const input=$('find');input?.focus();input?.setSelectionRange(cursor,cursor)}
+}
+let hoverTimer,hoverChannel
+function stopPreview(){
+ clearTimeout(hoverTimer)
+ if(hoverChannel)send('previewStop')
+ hoverChannel=null
+}
+function previewChannel(row,n){
+ const item=items[n]
+ if(state.channelPreviews===false||!item||multi||modal.open)return
+ if(hoverChannel===item.id)return
+ stopPreview()
+ hoverChannel=item.id
+ hoverTimer=setTimeout(()=>{
+  const artwork=document.querySelector('#hero .art')
+  if(!artwork||!row.isConnected||hoverChannel!==item.id)return
+  const {x,y,width,height}=artwork.getBoundingClientRect()
+  send('preview',{id:active,item:item.id,x:String(x),y:String(y),width:String(width),height:String(height)})
+ },450)
+}
+window.addEventListener('blur',stopPreview)
+window.addEventListener('resize',stopPreview)
+document.addEventListener('scroll',stopPreview,true)
+document.addEventListener('pointerdown',stopPreview,true)
+function previewSetting(){
+ return `<div class="row" id="previewSetting"><div class="grow">Channel previews
+ <small>Hover over a channel to watch a muted live preview.</small></div>
+ <div class="tabs" role="group" aria-label="Channel previews">${['On','Off'].map((label,n)=>{
+  const selected=(state.channelPreviews!==false)===(n===0)
+  return `<button aria-pressed="${selected}" class="${selected?'sel':''}" onclick="setPreview(${n===0})">${label}</button>`
+ }).join('')}</div></div>`
+}
+function setPreview(enabled){
+ state.channelPreviews=enabled
+ stopPreview()
+ send('previewSetting',{enabled:String(enabled)})
+ $('previewSetting').outerHTML=previewSetting()
 }
 function upNextSetting(){
  return `<div class="row" id="upNextSetting"><div class="grow">Up Next preview
@@ -1236,7 +1275,7 @@ function updateState(value){
  }
 }
 function settings(playlists=false){
- box(`<div id="preferences"><div class="row top"><h2>Settings</h2><div class="tabs push">${btn('General','settings()',playlists?'':'sel')}${btn('Playlists','settings(true)',playlists?'sel':'')}</div></div>${playlists?'<div id="sourceRows"></div>':`<div class="row" id="softwareUpdate"></div>${tmdbSettings()}<div>Live TV layout</div><div class="tabs" role="group" aria-label="Live TV layout" id="viewSetting">${viewButtons()}</div><label for="frequency">Automatic guide refresh</label><select id="frequency" onchange="send('hours',{value:this.value})">${options([[0,'When Relay opens'],...Array.from({length:23},(_,i)=>[i+2,'Every '+(i+2)+' hours'])],state.hours)}</select><p>Relay refreshes while open and catches up at launch. Times use your Mac’s time zone.</p>${timeShiftSetting()}${upNextSetting()}<label for="speed">Movie and episode downloads</label><select id="speed" onchange="send('speed',{value:this.value})">${options([['paced','Playback speed'],['fast','Fast']],state.fastDownloads?'fast':'paced')}</select><p>Playback speed saves one title at a time in real time using FFmpeg. Fast can download two parts at once. Providers may detect either mode.</p>${accentControls()}`}</div><div class="row actions">${btn('Add playlist','edit()','','add')}${btn('Done','closeBox()','push primary')}</div>`)
+ box(`<div id="preferences"><div class="row top"><h2>Settings</h2><div class="tabs push">${btn('General','settings()',playlists?'':'sel')}${btn('Playlists','settings(true)',playlists?'sel':'')}</div></div>${playlists?'<div id="sourceRows"></div>':`<div class="row" id="softwareUpdate"></div>${tmdbSettings()}<div>Live TV layout</div><div class="tabs" role="group" aria-label="Live TV layout" id="viewSetting">${viewButtons()}</div><label for="frequency">Automatic guide refresh</label><select id="frequency" onchange="send('hours',{value:this.value})">${options([[0,'When Relay opens'],...Array.from({length:23},(_,i)=>[i+2,'Every '+(i+2)+' hours'])],state.hours)}</select><p>Relay refreshes while open and catches up at launch. Times use your Mac’s time zone.</p>${timeShiftSetting()}${previewSetting()}${upNextSetting()}<label for="speed">Movie and episode downloads</label><select id="speed" onchange="send('speed',{value:this.value})">${options([['paced','Playback speed'],['fast','Fast']],state.fastDownloads?'fast':'paced')}</select><p>Playback speed saves one title at a time in real time using FFmpeg. Fast can download two parts at once. Providers may detect either mode.</p>${accentControls()}`}</div><div class="row actions">${btn('Add playlist','edit()','','add')}${btn('Done','closeBox()','push primary')}</div>`)
  renderUpdate();refreshSources();theme(state.accent||'#79baff')
 }
 function edit(existing=false,s={}){
@@ -1325,7 +1364,7 @@ function launchMulti(){
 }
 function multiviewStarted(){multi=null;if(!homeOpen&&kind==='live')render()}
 function beginMulti(){multi=selected?[selected]:[];render()}
-function render(){
+function render(){stopPreview();
  if(homeOpen||!data){homeOpen=true;home();return}
 
  all=guideToken&&kind=='live'?data.items:data.items.filter(i=>i.kind==kind)
@@ -1352,14 +1391,14 @@ function hero(){
  let i=selected,p=program
  $('hero').innerHTML=`${art(i,p?.icon)}<div class="grow"><div class="programMeta"><span class="ell blue">${esc(i.title)}</span>${p?`<span>${date(p.start)} · ${span(p)}</span><span>${Math.round((p.end-p.start)/60000)} min</span>`:''}</div><h1 class="ell">${esc(p?.title||i.title)}</h1><p>${esc([p?.subtitle,p?.description||i.description].filter(Boolean).join(' · ')||(!p?'No listing for this time':i.group))}</p></div><div class="row ${p&&p.end>now()?'programActions':''}">${fav(i)}${btn('Details','details(selected,program)')}${planButton(i,p)}${btn('Watch live','play(selected)','primary','play')}</div>`
 }
-function play(i,restart=false){if(modal.open&&i.kind!='live')closeBox();send('play',{item:i.id,id:active,restart:String(restart)})}
+function play(i,restart=false){stopPreview();if(modal.open&&i.kind!='live')closeBox();send('play',{item:i.id,id:active,restart:String(restart)})}
 function station(i,n){
  if(!i)return '<button class="station" disabled><small>'+(n+1)+'</small>Loading…</button>' 
  if(multi){
   const slot=multi.findIndex(x=>x.id===i.id)
   return `<button class="station ${slot>=0?'multiOn':''}" aria-pressed="${slot>=0}" onclick="if(event.detail<2)pick(${n})" title="${esc(i.title)}"><small>${slot>=0?slot+1:'+'}</small>${art(i,i.logo)}<span class="ell">${esc(i.title)}</span></button>`
  }
- return `<button class="station ${selected==i?'sel':''}" onclick="pick(${n})" ondblclick="play(items[${n}])" title="${esc(i.title)}"><small>${esc(i.metadata['tvg-chno']||i.metadata['channel-number']||(data.page?.offset||0)+n+1)}</small>${art(i,i.logo||data?.logos?.[i.id])}<span class="ell">${esc(i.title)}</span></button>`
+ return `<button onmouseenter="previewChannel(this,${n})" onmouseleave="stopPreview()" class="station ${selected==i?'sel':''}" onclick="pick(${n})" ondblclick="play(items[${n}])" title="${esc(i.title)}"><small>${esc(i.metadata['tvg-chno']||i.metadata['channel-number']||(data.page?.offset||0)+n+1)}</small>${art(i,i.logo||data?.logos?.[i.id])}<span class="ell">${esc(i.title)}</span></button>`
 }
 function pick(n,k){
  if(multi)return chooseMulti(items[n])
@@ -1522,9 +1561,7 @@ window.addEventListener('focus',refreshWindow)
 window.addEventListener('keydown',e=>{
  if(e.metaKey&&e.key==='k'&&!modal.open){e.preventDefault();universalSearch();return}
  if(e.metaKey&&e.key=='f'&&!modal.open&&$('watchFind')){e.preventDefault();$('watchFind').select();return}
- if(e.metaKey&&e.key=='f'&&!modal.open&&$('find')){
- e.preventDefault();$('find').select()
- }
+
 })
 send('ready')
 </script>

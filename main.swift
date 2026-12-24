@@ -387,6 +387,16 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
     private weak var windowGrip:WindowGrip?
     var window:NSWindow!
     var web:WKWebView!
+    private var preview:ChannelPreview?
+    private var previewRequest = 0
+    private var previewsEnabled:Bool { defaults.object(forKey:"channelPreviews") as? Bool ?? true }
+    private func stopPreview(){
+        previewRequest += 1
+        preview?.stop()
+        preview = nil
+    }
+    func windowWillClose(_ notification:Notification){stopPreview()}
+    func windowDidResignKey(_ notification:Notification){stopPreview()}
     var sources=[Source]()
     let updater = RelayUpdater()
     var jobs=[MovieDownload]()
@@ -624,6 +634,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
         return false
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        stopPreview()
         web.loadHTMLString(try! String(contentsOf:Bundle.main.url(forResource:"index",withExtension:"html")!,encoding:.utf8),baseURL:nil)
     }
     var started = false
@@ -672,7 +683,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             if let key=s.catalog{row["count"]=counts[key]}else{row["count"]=s.playlist.items.count}
             return row
         }
-        emit("setStatus",["tmdb":tmdb != nil,"tmdbUnavailable":tmdbUnavailable,"sources":list,"accent":accent,"active":current,"view":defaults.string(forKey:"guideView") ?? "grid","hours":hours,"showUpNext":showUpNext,"timeShiftMinutes":LiveTimeShift.minutes,"timeShiftDurations":LiveTimeShift.durations,"fastDownloads":defaults.bool(forKey:"fastDownloads"),"busy":Array(busy)])
+        emit("setStatus",["channelPreviews":previewsEnabled,"tmdb":tmdb != nil,"tmdbUnavailable":tmdbUnavailable,"sources":list,"accent":accent,"active":current,"view":defaults.string(forKey:"guideView") ?? "grid","hours":hours,"showUpNext":showUpNext,"timeShiftMinutes":LiveTimeShift.minutes,"timeShiftDurations":LiveTimeShift.durations,"fastDownloads":defaults.bool(forKey:"fastDownloads"),"busy":Array(busy)])
         if reload {
             sendWatchlist()
             revision += 1
@@ -767,6 +778,39 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
         let key=a["id"] ?? current
         let src=sources.first{$0.id==key}
         switch op {
+        case "previewSetting":
+            defaults.set(a["enabled"] == "true",forKey:"channelPreviews")
+            stopPreview()
+        case "previewStop":
+            stopPreview()
+        case "preview":
+            stopPreview()
+            guard previewsEnabled, let source=src,key==current,let id=a["item"],
+                  let x=Double(a["x"] ?? ""),let y=Double(a["y"] ?? ""),
+                  let width=Double(a["width"] ?? ""),let height=Double(a["height"] ?? ""),
+                  width>0,height>0,let host=web.superview else{return}
+            let rect = NSRect(x:x,y:web.isFlipped ? y:web.bounds.height-y-height,width:width,height:height)
+            guard web.bounds.contains(rect) else{return}
+            let frame = web.convert(rect,to:host)
+            let request = previewRequest
+            reads.async {
+                let match: MediaItem?
+                if let file=source.catalog {match=try? Catalog(file).item(id)}
+                else {match=source.playlist.items.first{$0.id==id}}
+                DispatchQueue.main.async {
+                    guard self.previewRequest==request,self.current==key,self.previewsEnabled,
+                          self.window.isVisible,let item=match,item.kind=="live",
+                          let url=URL(string:item.url),streamSchemes.contains(url.scheme?.lowercased() ?? ""),
+                          !url.isFileURL || source.url.hasPrefix("file:") else{return}
+                    let preview=ChannelPreview(frame:frame)
+                    self.preview=preview
+                    preview.start(item,url:url,in:host)
+                }
+            }
+        case "trailer":
+            guard let key=a["key"],let site=a["site"],let url=TMDB.trailerURL(site:site,key:key) else{return}
+            NSWorkspace.shared.open(url)
+
         case "searchPeople", "personProfile":
             peopleTask?.cancel()
             guard let token = a["token"], let client = tmdb else { return }
@@ -1052,6 +1096,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                 }
             }
         case "play","download","resume":
+            stopPreview()
             guard let s=src else{return}
             let itemID=a["item"] ?? ""
             let saved=op=="resume" ? WatchHistory.shared.item(a["history"] ?? "",source:key):nil

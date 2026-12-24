@@ -46,7 +46,7 @@ final class RelayAudio {
         try check(AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject),&address,UInt32(MemoryLayout<pid_t>.size),&pid,&size,&id))
         guard id != 0 else{throw Problem.audio}
         let desc=CATapDescription(stereoMixdownOfProcesses:[id])
-        desc.isPrivate=true;desc.name="Relay captions";desc.muteBehavior = .unmuted
+        desc.isPrivate=true;desc.name="Player settings";desc.muteBehavior = .unmuted
         try check(AudioHardwareCreateProcessTap(desc,&tap))
         address.mSelector=kAudioTapPropertyFormat
         var stream=AudioStreamBasicDescription()
@@ -54,7 +54,7 @@ final class RelayAudio {
         try check(AudioObjectGetPropertyData(tap,&address,0,nil,&size,&stream))
         guard let format=AVAudioFormat(streamDescription:&stream),stream.mBytesPerFrame>0 else{throw Problem.audio}
         let settings:[String:Any]=[
-            kAudioAggregateDeviceNameKey:"Relay captions",
+            kAudioAggregateDeviceNameKey:"Player settings",
             kAudioAggregateDeviceUIDKey:UUID().uuidString,
             kAudioAggregateDeviceIsPrivateKey:true,
             kAudioAggregateDeviceTapAutoStartKey:true,
@@ -156,6 +156,10 @@ final class RelayCaptions:NSObject {
     var languages=["en-US"]
     var position:(()->Double)?
     var fileName=""
+    var playbackRate: Float?
+    var sleepUntil: Date?
+    var changeRate: ((Float)->Void)?
+    var setSleep: ((Int)->Void)?
     func install(in view:NSView,native:Bool=false){
         if #available(macOS 26,*) {
             Task { @MainActor [weak self] in
@@ -170,8 +174,8 @@ final class RelayCaptions:NSObject {
             }
         }
         button.target=self;button.action=#selector(menu)
-        button.isBordered=false;button.toolTip="Relay captions"
-        button.setAccessibilityLabel("Relay captions")
+        button.isBordered=false;button.toolTip="Player settings"
+        button.setAccessibilityLabel("Player settings")
         if native {
             view.addSubview(button);button.translatesAutoresizingMaskIntoConstraints=false
             button.trailingAnchor.constraint(equalTo:view.trailingAnchor,constant:-20).isActive=true
@@ -205,8 +209,8 @@ final class RelayCaptions:NSObject {
         if temporary{clear=Timer.scheduledTimer(withTimeInterval:5,repeats:false){[weak self] _ in self?.display("")}}
     }
     func icon(){
-        let on = !cues.isEmpty || speech != nil
-        button.image=NSImage(systemSymbolName:on ? "captions.bubble.fill":"captions.bubble",accessibilityDescription:"Relay captions")
+        let on = !cues.isEmpty || speech != nil || sleepUntil != nil
+        button.image=NSImage(systemSymbolName:"gearshape",accessibilityDescription:"Player settings")
         button.contentTintColor=on ? playerAccent:.white
     }
     func stop(){
@@ -223,6 +227,9 @@ final class RelayCaptions:NSObject {
     }
     @objc func menu(){
         if menuVisible{dismiss();return}
+        showMenu("main")
+    }
+    private func showMenu(_ page:String){
         guard let host=panel.superview else{return}
         let scroll=NSScrollView()
         scroll.drawsBackground=false;scroll.hasVerticalScroller=true
@@ -246,14 +253,37 @@ final class RelayCaptions:NSObject {
             row.lineBreakMode = .byTruncatingTail
             stack.addArrangedSubview(row)
         }
-        option("Captions off","off",speech==nil && cues.isEmpty)
-        option(fileName.isEmpty ? "Open SRT or WebVTT…":fileName,"file",!fileName.isEmpty)
-        if #available(macOS 26,*) {
-            let heading=NSTextField(labelWithString:"   Auto captions")
-            heading.textColor = .secondaryLabelColor;heading.font = .systemFont(ofSize:12,weight:.semibold)
-            heading.heightAnchor.constraint(equalToConstant:24).isActive=true
-            stack.addArrangedSubview(heading)
-            for id in languages{option(Locale.current.localizedString(forIdentifier:id) ?? id,id,language==id)}
+        func rateLabel(_ rate:Float)->String { rate == 1 ? "Normal" : "\(rate)×" }
+        if page == "main" {
+            let subtitle = !fileName.isEmpty ? fileName : (language.isEmpty ? "Off" : Locale.current.localizedString(forIdentifier:language) ?? language)
+            option("Subtitles   ·   "+subtitle,"subtitles",false)
+            if let playbackRate { option("Playback speed   ·   "+rateLabel(playbackRate),"speed",false) }
+            let remaining = sleepUntil.map { "\(max(1,Int(ceil($0.timeIntervalSinceNow/60)))) min left" } ?? "Off"
+            option("Sleep timer   ·   "+remaining,"timer",false)
+        } else {
+            option("‹   Player settings","main",false)
+            switch page {
+            case "speed":
+                for step in 2...8 {
+                    let rate = Float(step)/4
+                    option(rateLabel(rate),"rate-\(step)",rate == playbackRate)
+                }
+            case "timer":
+                option("Off","sleep-0",sleepUntil == nil)
+                for minutes in [5,10,15,30,45,60,90,120] {
+                    option("\(minutes) minutes","sleep-\(minutes)",false)
+                }
+            default:
+                option("Captions off","off",speech==nil && cues.isEmpty)
+                option(fileName.isEmpty ? "Open SRT or WebVTT…":fileName,"file",!fileName.isEmpty)
+                if #available(macOS 26,*) {
+                    let heading=NSTextField(labelWithString:"   Auto captions")
+                    heading.textColor = .secondaryLabelColor;heading.font = .systemFont(ofSize:12,weight:.semibold)
+                    heading.heightAnchor.constraint(equalToConstant:24).isActive=true
+                    stack.addArrangedSubview(heading)
+                    for id in languages{option(Locale.current.localizedString(forIdentifier:id) ?? id,id,language==id)}
+                }
+            }
         }
         stack.frame=NSRect(origin:.zero,size:stack.fittingSize)
         scroll.documentView=stack
@@ -279,6 +309,9 @@ final class RelayCaptions:NSObject {
     @objc private func chooseCaption(_ sender:NSButton){
         guard let key=sender.identifier?.rawValue else{return}
         dismiss()
+        if ["main","subtitles","speed","timer"].contains(key) {showMenu(key);return}
+        if key.hasPrefix("rate-"),let step=Float(key.dropFirst(5)) {changeRate?(step/4);return}
+        if key.hasPrefix("sleep-"),let minutes=Int(key.dropFirst(6)) {setSleep?(minutes);return}
         if key=="off"{stop()}
         else if key=="file"{openFile()}
         else{beginSpeech(key,afterSeek:false)}

@@ -15,14 +15,14 @@ struct VLC {
     let currentMedia: @convention(c) (Handle) -> Handle?
     let readStats: @convention(c) (Handle, UnsafeMutableRawPointer) -> Int32
 
-    func counters(_ player: Handle) -> (video: Int32, audio: Int32)? {
+    func counters(_ player: Handle) -> (video: Int32, audio: Int32, displayed: Int32)? {
         guard let media = currentMedia(player) else { return nil }
         defer { releaseMedia(media) }
         // libvlc_media_stats_t in VLC 3 consists of 15 four-byte fields.
         // Use decoded pictures, not display refreshes of the last picture.
         var fields = [Int32](repeating: 0, count: 15)
         guard fields.withUnsafeMutableBytes({ readStats(media, $0.baseAddress!) }) != 0 else { return nil }
-        return (fields[6], fields[7])
+        return (fields[6], fields[7], fields[8])
     }
 
     func spatialOutput(_ player: Handle, volume: Float) -> SpatialAudio? {
@@ -33,7 +33,7 @@ struct VLC {
         return output
     }
 
-    func makePlayer(_ url:URL,_ metadata:[String:String]) -> Handle? {
+    func makePlayer(_ url:URL,_ metadata:[String:String],preview:Bool=false) -> Handle? {
         guard let media = location(instance,url.absoluteString) else { return nil }
         defer { releaseMedia(media) }
         for (key, value) in metadata where !value.contains("\n") && !value.contains("\r") {
@@ -50,6 +50,7 @@ struct VLC {
         if url.pathExtension.lowercased() == "mkv" {
             option(media,":codec=avcodec,all")
         }
+        if preview {option(media,":no-audio")}
         guard let p = create(media) else { return nil }
         return p
     }
@@ -59,6 +60,7 @@ struct VLC {
     let attach: @convention(c) (Handle, UnsafeMutableRawPointer) -> Void
     let play, state, seekable: @convention(c) (Handle) -> Int32
     let length, time: @convention(c) (Handle) -> Int64
+    let setRate: @convention(c) (Handle,Float) -> Int32
     let seek: @convention(c) (Handle, Int64) -> Void
     let muteAudio: @convention(c) (Handle, Int32) -> Void
     let volume: @convention(c) (Handle, Int32) -> Int32
@@ -91,6 +93,7 @@ struct VLC {
             seekable = try load("media_player_is_seekable")
             length = try load("media_player_get_length")
             time = try load("media_player_get_time")
+            setRate = try load("media_player_set_rate")
             seek = try load("media_player_set_time")
             volume = try load("audio_set_volume")
             muteAudio = try load("audio_set_mute")
@@ -256,6 +259,30 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     private var bufferFailed=false
     private var closed=false
     let captions=RelayCaptions()
+    private var sleepTimer: Timer?
+    private var speed: Float { captions.playbackRate ?? 1 }
+    private func changeSpeed(_ rate:Float) {
+        guard !live, (0.5...2).contains(rate) else { return }
+        if let player, let vlc = VLC.shared, vlc.setRate(player,rate) != 0 {
+            captions.display("Speed unavailable",temporary:true)
+            return
+        }
+        captions.playbackRate = rate
+        lastSample = nil
+        native?.defaultRate = rate
+        if let native,native.rate != 0 {native.rate = rate}
+    }
+    private func setSleepTimer(_ minutes:Int) {
+        sleepTimer?.invalidate()
+        sleepTimer = nil
+        if minutes > 0 {
+            sleepTimer = Timer.scheduledTimer(withTimeInterval:Double(minutes)*60,repeats:false) { [weak self] _ in
+                self?.window?.close()
+            }
+        }
+        captions.sleepUntil = sleepTimer?.fireDate
+        captions.icon()
+    }
     var nativeView:AVPlayerView?
     private var fadeLink:CADisplayLink?
     private var fadeStart=0.0,fadeDuration=0.0
@@ -493,7 +520,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         let lift = captions.panel.isHidden ? 16 : max(16,captions.panel.frame.maxY - 36)
         promptBottom?.constant = -min(lift,max(16,screenView.bounds.height-136))
         guard active, !dismissed, !upcoming.isEmpty, total > 0 else {nextPanel.isHidden = true;return}
-        let left = silentDeadline.map { max(0,$0-CACurrentMediaTime()) } ?? Double(total-position)/1000
+        let left = silentDeadline.map { max(0,$0-CACurrentMediaTime()) } ?? Double(total-position)/1000/Double(speed)
         nextPanel.isHidden = left > 15 || total < 30000
         if !nextPanel.isHidden {
             nextTime.stringValue = "Up Next  ·  \(max(1,Int(ceil(left))))s"
@@ -604,6 +631,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         if controls.superview==nil{installControls()}
         spatialAudio = v.spatialOutput(p,volume:volume.floatValue / 100)
         v.attach(p,Unmanaged.passUnretained(screenView).toOpaque())
+        if speed != 1 {changeSpeed(speed)}
         if v.play(p) != 0 { status.stringValue = "Unable to open stream" }
     }
     private func installControls(){
@@ -678,6 +706,9 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         }
         controls.addArrangedSubview(captions.button)
         captions.button.widthAnchor.constraint(equalToConstant:28).isActive=true
+        captions.playbackRate = live ? nil : 1
+        captions.changeRate = { [weak self] in self?.changeSpeed($0) }
+        captions.setSleep = { [weak self] in self?.setSleepTimer($0) }
         captions.install(in:content)
         captions.position={ [weak self] in
             if let p=self?.player,let v=VLC.shared{return Double(v.time(p))/1000}
@@ -731,6 +762,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     func useNative(_ local:URL?=nil) {
         let view = AVPlayerView()
         native = AVPlayer(url:local ?? url)
+        native?.defaultRate = speed
         native?.currentItem?.allowedAudioSpatializationFormats = .monoStereoAndMultichannel
         view.player = native
         view.controlsStyle = .none
@@ -769,7 +801,8 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
 
     private func playbackEnded() {
         guard !closed, !switchingEpisode, let completed = ticket else { return }
-        completed.finish()
+        if let next = upcoming.first {WatchHistory.shared.recommend(next,after:completed)}
+        else {completed.finish()}
         guard !dismissed, var next = upcoming.popFirst(), let link = URL(string:next.url) else { return }
         if next.seriesPoster == nil { next.seriesPoster = completed.item.seriesPoster }
         lastPicture = nil
@@ -850,6 +883,12 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
 
     func checkpoint(closing:Bool=false) {
         guard let ticket else{return}
+        if closing, !switchingEpisode, ticket.item.kind == "series", let next = upcoming.first,
+           !nextPanel.isHidden || silentDeadline != nil ||
+           (seek.maxValue >= 30000 && seek.doubleValue > 0 && seek.maxValue-seek.doubleValue <= 15000*Double(speed)) {
+            WatchHistory.shared.recommend(next,after:ticket)
+            return
+        }
         if let p=player,let v=VLC.shared {
             let state=v.state(p)
             if state != 3 { lastPicture = nil; silentDeadline = nil }
@@ -889,7 +928,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             lastSample = playing ? (milliseconds, now) : nil
             return milliseconds
         }
-        return milliseconds + Int64(min(0.3, now - sample.time) * 1000)
+        return milliseconds + Int64(min(0.3, now - sample.time) * 1000 * Double(speed))
     }
 
     private func displayedPosition(_ actual: Double) -> Double {
@@ -1099,6 +1138,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         artwork?.cancel()
         record.finish()
         timeShift?.stop();timeShift=nil
+        sleepTimer?.invalidate()
         checkpoint(closing:true)
         captions.stop()
         timer?.invalidate()
