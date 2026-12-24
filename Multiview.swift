@@ -6,11 +6,8 @@ final class ChannelPane:NSView {
     let item:MediaItem
     private let ticket:WatchTicket
     private let video = NSView()
-    private let speaker = NSButton()
-    private let remove = NSButton()
     private let status = NSTextField(labelWithString:"Connecting…")
     private let retry = NSButton(title:"Retry",target:nil,action:nil)
-    private let label:NSTextField
     weak var owner:Multiview?
     private var spatialAudio: SpatialAudio?
     private(set) var player:Handle?
@@ -22,24 +19,16 @@ final class ChannelPane:NSView {
     init(_ item:MediaItem,source:String) {
         self.item = item
         ticket = WatchTicket(source,item)
-        label = NSTextField(labelWithString:item.title)
         super.init(frame:.zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor(calibratedWhite:0.09,alpha:1).cgColor
         video.wantsLayer = true
         video.layer?.backgroundColor = NSColor.black.cgColor
-        label.lineBreakMode = .byTruncatingTail
-        label.font = .systemFont(ofSize:13,weight:.medium)
-        label.toolTip = item.title
+        setAccessibilityLabel(item.title)
         status.alignment = .center
         status.textColor = .secondaryLabelColor
         status.font = .systemFont(ofSize:13)
-        for view in [video,label,status,retry,speaker,remove] { addSubview(view) }
-        for b in [speaker,remove] {b.isBordered=false;b.target=self}
-        remove.image = NSImage(systemSymbolName:"xmark",accessibilityDescription:"Remove channel")
-        remove.toolTip = "Remove "+item.title
-        remove.action = #selector(removeChannel)
-        speaker.action = #selector(toggleAudio)
+        for view in [video,status,retry] { addSubview(view) }
         retry.target = self
         retry.action = #selector(reconnect)
         retry.isHidden = true
@@ -48,18 +37,23 @@ final class ChannelPane:NSView {
     override func layout(){
         super.layout()
         let width=bounds.width
-        video.frame = NSRect(x:2,y:38,width:width-4,height:max(0,bounds.height-40))
-        speaker.frame = NSRect(x:4,y:3,width:32,height:32)
-        label.frame = NSRect(x:40,y:10,width:max(0,width-84),height:18)
-        remove.frame = NSRect(x:width-36,y:3,width:32,height:32)
+        video.frame = bounds
         status.frame = NSRect(x:8,y:video.frame.midY,width:width-16,height:20)
         retry.frame = NSRect(x:width/2-44,y:video.frame.midY-36,width:88,height:32)
     }
     override func hitTest(_ point:NSPoint)->NSView? {
         guard let hit=super.hitTest(point) else{return nil}
-        return [remove,speaker,retry].contains(hit) ? hit:self
+        return hit === retry ? hit:self
     }
     override func mouseDown(with event:NSEvent){owner?.listen(to:self)}
+    override func menu(for event:NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        menu.addItem(withTitle:item.title,action:nil,keyEquivalent:"")
+        menu.addItem(.separator())
+        menu.addItem(withTitle:audible ? "Mute":"Listen",action:#selector(toggleAudio),keyEquivalent:"").target = self
+        menu.addItem(withTitle:"Remove channel",action:#selector(removeChannel),keyEquivalent:"").target = self
+        return menu
+    }
     @objc private func removeChannel(){owner?.remove(self)}
     @objc private func toggleAudio(){owner?.listen(to:audible ? nil:self)}
     @objc private func reconnect(){
@@ -98,10 +92,6 @@ final class ChannelPane:NSView {
     func select(_ on:Bool){
         audible=on
         applyAudio()
-        let tip=on ? "Mute":"Listen to "+item.title
-        speaker.image=NSImage(systemSymbolName:on ? "speaker.wave.2.fill":"speaker.slash",accessibilityDescription:tip)
-        speaker.toolTip=tip
-        speaker.contentTintColor=on ? playerAccent:.secondaryLabelColor
         layer?.borderWidth=on ? 2:0
         layer?.borderColor=playerAccent.cgColor
     }
@@ -170,7 +160,7 @@ final class Multiview:NSWindowController, NSWindowDelegate {
     private(set) var panes=[ChannelPane]()
     private var timer:Timer?
     let volume=NSSlider(value:80,minValue:0,maxValue:100,target:nil,action:nil)
-    private let hint=NSTextField(labelWithString:"Click a channel to listen")
+    private let hint=NSTextField(labelWithString:"Click to listen · Right-click for options")
     private let full=NSButton()
     private let mute=NSButton()
     private weak var lastAudio:ChannelPane?

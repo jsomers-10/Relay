@@ -4,7 +4,7 @@ Open Relay.app and choose **Add playlist**. Enter a name and a link or browse fo
 
 ## Search all playlists
 
-Press **⌘K** or click the magnifying glass in the header. Type a title or channel name, then select a result. Relay matches accents and common spelling mistakes, groups episodes by show and lists the playlist for each match. **⌘F** filters the current section.
+Press **⌘K** or click the magnifying glass in the header. Type a title or channel name, then select a result. Relay matches accents and common spelling mistakes, groups episodes by show and lists the playlist for each match.
 
 With TMDB connected, **All** and **People** automatically send search text to TMDB after a brief pause to suggest people with portraits. To search credits, genres or years, submit the query in **All**. You can combine a name or genre with a year. This sends the query to TMDB and matches the results to movies and shows in your playlists. General credit searches cover the first three people returned. Genre and year searches cover up to three pages of popular titles per media type. Matching by title and year can miss alternate names or confuse remakes when a playlist omits the year.
 
@@ -16,13 +16,13 @@ Select the bookmark on a movie or TV show to save it. Bookmarking an episode sav
 
 ## Spatial Audio
 
-Relay 2.9 uses Apple’s audio renderer for VLC 3 playback, including MKV and Multiview, and enables spatialization on its native player for buffered live TV. While a video plays on an Apple silicon Mac with compatible AirPods, open **Control Center → Sound → AirPods**. Choose **Head Tracked** to anchor sound to the screen, **Fixed** for spatial audio without tracking, or **Off**. macOS manages this preference per app, so select it for Relay even if you already chose it for another player.
+Relay uses Apple’s audio renderer for VLC 3 playback, including MKV and Multiview, and enables spatialization on its native player for buffered live TV. While a video plays on an Apple silicon Mac with compatible AirPods, open **Control Center → Sound → AirPods**. Choose **Head Tracked** to anchor sound to the screen, **Fixed** for spatial audio without tracking, or **Off**. macOS manages this preference per app, so select it for Relay even if you already chose it for another player.
 
 Relay preserves 5.1 and 7.1 speaker layouts when available on the selected audio track. A stereo source can use macOS stereo spatialization. On a multichannel audio device, output depends on the speaker configuration in Audio MIDI Setup. Time-shift buffers, recordings and converted downloads now encode AAC with the source channel count. Files previously converted to stereo contain only those two channels.
 
 ## Live TV Multiview
 
-In either Live TV layout, choose **Multiview**, select two to four channels and click **Watch**. The current channel starts selected. Click a pane to hear it, use its speaker to mute it or close it to keep watching the others.
+In either Live TV layout, choose **Multiview**, select two to four channels and click **Watch**. The current channel starts selected. Click a video to hear it. Right-click to change audio or remove a channel.
 
 Each channel uses a separate connection. Check your provider’s simultaneous stream limit. For time-shifting, recording or Picture-in-Picture, open a single channel.
 
@@ -30,7 +30,7 @@ Each channel uses a separate connection. Check your provider’s simultaneous st
 
 Choose **Settings → General → TMDB → Connect** and enter your own [TMDB API Read Access Token or v3 API key](https://www.themoviedb.org/settings/api). Relay verifies it and saves it in macOS Keychain. Relay restores the key on launch. If Settings shows **Keychain unavailable**, unlock your login keychain and choose **Connect** to retry. After an update, macOS may ask you to allow Relay to access the saved key again. **Disconnect** removes it. This is optional and independent of Watchlist.
 
-When connected, opening a movie, show or episode looks up its poster, overview, rating, genres, runtime and cast where available. Select the TMDB rating to open the corresponding title on TMDB. Relay sends the title or TMDB ID and relevant year, season and episode numbers. Results are cached in memory. If a match is ambiguous or unavailable, Relay keeps the playlist details. See the [TMDB API usage and attribution requirements](https://developer.themoviedb.org/docs/faq).
+When connected, opening a movie, show or episode looks up its poster, overview, rating, genres, runtime and cast where available. When TMDB supplies a trailer, click **Trailer** to open YouTube or Vimeo in your browser. Select the TMDB rating to open the corresponding title on TMDB. Relay sends the title or TMDB ID and relevant year, season and episode numbers. Results are cached in memory. If a match is ambiguous or unavailable, Relay keeps the playlist details. See the [TMDB API usage and attribution requirements](https://developer.themoviedb.org/docs/faq).
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 
@@ -43,7 +43,7 @@ Relay opens on **Home**. Use **Live TV**, **Movies** or **TV shows** to browse t
 - **Up Next** shows the next episode during the final 15 seconds. Press play on the preview to start it immediately or × to cancel autoplay for this episode. If the picture freezes near the end, Relay checks the remaining audio for silence before starting a five-second countdown. Choose **Settings → General → Up Next preview → Hide** to keep autoplay without the preview or extra countdown.
 - During a movie or episode, press **Left Arrow** to rewind 10 seconds or **Right Arrow** to skip ahead 10 seconds. These shortcuts also work while paused.
 - When an episode ends, Relay plays the next available episode from the beginning in the same window. At the end of a season, it continues with the first available episode of the next season. Closing the player stops autoplay.
-- **Continue watching** shows unfinished movies and one card per series across your playlists. Each show displays the season and episode you watched most recently. Open the series to resume any other unfinished episode. Additional titles appear in rows below. Click a title to resume or the circular arrow to start over. Relay saves progress locally about every five seconds and when the player closes. Resume requires a stream that supports seeking. A completed title leaves Continue watching.
+- **Continue watching** shows unfinished movies and one card per series across your playlists. Each show displays the season and episode you watched most recently. Open the series to resume any other unfinished episode. Additional titles appear in rows below. Click a title to resume or the circular arrow to start over. Relay saves progress locally about every five seconds and when the player closes. Resume requires a stream that supports seeking. When you close the player during Up Next, the next episode appears here, even across seasons.
 - **Recent channels** keeps up to 24 channels. Select a channel to tune into its current live stream. A saved position applies to movies and episodes only.
 - Open a title or an episode for its description. For compatible HTTPS providers Relay can look up missing descriptions on demand. Some sources have no plot information.
 
@@ -76,11 +76,17 @@ Starting with Relay 2.4.3, updates work without a GitHub account or GitHub CLI. 
 
 Choose **Settings → General → Live TV layout** to switch between Guide and List. Relay remembers the last choice on this Mac.
 
-Press **⌘F** to search the current section and group. Press Escape in the field to clear it. In a library dropdown, type the start of a name or navigate with the arrow keys. Escape closes the dropdown.
+Use **⌘K** or the magnifying glass next to Downloads to search all playlists. In a library dropdown, type the start of a name or navigate with the arrow keys. Escape closes the dropdown.
+
+## Playback settings in Relay 2.10.0
+
+Open the gear just left of Picture in Picture. Choose a playback speed from 0.5× to 2× for movies, episodes and recordings. The sleep timer stops playback after 5 to 120 minutes and continues across automatic episode changes. Select Off to cancel it.
+
+In Guide or List, hover over a channel to preview it in the artwork area. The muted video appears after the first frame loads. It uses a separate stream without time-shifting. If your provider limits simultaneous streams, turn off **Settings → General → Channel previews**.
 
 ## Captions
 
-Move the pointer over the video and click the caption bubble. Relay starts with captions off and disables VLC’s subtitle layer. Captions permanently printed into the picture remain visible.
+Open the gear to the left of Picture in Picture and choose **Subtitles**. Relay starts with captions off and disables VLC’s subtitle layer. Captions permanently printed into the picture remain visible.
 
 - **Auto captions** uses the spoken language you choose. On macOS 26 or later Relay transcribes its own playback audio on the Mac. It may need audio capture permission and a one-time speech model download. Keep player audio enabled. When you skip ahead or back, Relay clears the previous scene and restarts recognition at the new position. The next words appear after playback resumes. Recognition can lag and make mistakes, especially with background music. It does not translate speech.
 - **Open SRT or WebVTT** displays a local subtitle file timed to the player, including after seeking. Select **Off** to stop captions. The overlay is for playback only.

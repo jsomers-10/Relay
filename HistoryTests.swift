@@ -32,6 +32,14 @@ let root=URL(fileURLWithPath:FileManager.default.currentDirectoryPath+"/history-
   var earlier=0.0
   WatchTicket("src",next).observe(0,duration:190,seekable:true){earlier=$0}
   assert(earlier==40)
+  var premiere=ep
+  premiere.season=5
+  premiere.title="Next season"
+  h.recommend(premiere,after:WatchTicket("src",next))
+  let saved=WatchHistory(folder:root).rows[0]
+  assert(saved["season"] as? Int == 5)
+  assert(saved["recommended"] as? Bool == true)
+  assert(saved["continueWatching"] as? Bool == true)
   h.removeSource("src")
   session.observe(45,duration:180,seekable:true){_ in fatalError()}
   assert(WatchHistory(folder:root).rows.isEmpty)

@@ -47,6 +47,7 @@ struct TMDBInfo:Codable {
     let runtime:Int
     let genres:[String]
     let cast:[String]
+    var trailer: [String:String]?
 }
 
 actor TMDB {
@@ -98,6 +99,29 @@ actor TMDB {
         return (name,year.count == 4 && Int(year) != nil ? year:"")
     }
 
+    static func trailerURL(site:String,key:String) -> URL? {
+        switch site {
+        case "YouTube" where key.range(of:"^[A-Za-z0-9_-]{11}$",options:.regularExpression) != nil:
+            return URL(string:"https://www.youtube.com/watch?v="+key)
+        case "Vimeo" where key.range(of:"^[0-9]{1,15}$",options:.regularExpression) != nil:
+            return URL(string:"https://vimeo.com/"+key)
+        default:return nil
+        }
+    }
+
+    private func trailer(_ item:JSON) -> [String:String]? {
+        let videos = (item["videos"] as? JSON)?["results"] as? [JSON] ?? []
+        var fallback:[String:String]?
+        for video in videos {
+            guard video["type"] as? String == "Trailer",let key=video["key"] as? String,
+                  let site=video["site"] as? String,Self.trailerURL(site:site,key:key) != nil else{continue}
+            let link = ["site":site,"key":key]
+            if video["official"] as? Bool == true {return link}
+            if fallback == nil {fallback = link}
+        }
+        return fallback
+    }
+
     func lookup(_ item:MediaItem, show:Bool) async throws -> TMDBInfo? {
         guard ["series","movie"].contains(item.kind),let (name,year) = Self.searchTitle(item) else{return nil}
         let type = item.kind == "series" ? "tv":"movie"
@@ -123,9 +147,9 @@ actor TMDB {
         }
         guard let id,id > 0 else{return nil}
         let path = "\(type)/\(id)"
-        let base = try await get(path,["append_to_response":"credits"])
+        let base = try await get(path,["append_to_response":"credits,videos"])
         var detail = base
-        if episode {detail = try await get(path+"/season/\(item.season)/episode/\(item.episode)")}
+        if episode {detail = try await get(path+"/season/\(item.season)/episode/\(item.episode)",["append_to_response":"videos"])}
         let poster = base["poster_path"] as? String ?? ""
         let valid = poster.range(of:#"^/[A-Za-z0-9_.-]+\.(jpg|png)$"#,options:.regularExpression) != nil
         let score = detail["vote_average"] as? Double ?? 0
@@ -136,7 +160,8 @@ actor TMDB {
             rating:score > 0 ? String(format:"%.1f",score):"",
             runtime:detail["runtime"] as? Int ?? (base["episode_run_time"] as? [Int])?.first ?? 0,
             genres:(base["genres"] as? [JSON] ?? []).compactMap{$0["name"] as? String},
-            cast:Array(people.compactMap{$0["name"] as? String}.prefix(5)))
+            cast:Array(people.compactMap{$0["name"] as? String}.prefix(5)),
+            trailer:trailer(detail) ?? (episode ? trailer(base) : nil))
         if cache.count >= 500 {cache.removeAll()}
         cache[key] = info
         return info
