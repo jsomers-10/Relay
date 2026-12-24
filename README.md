@@ -78,7 +78,7 @@ Choose **Settings → General → Live TV layout** to switch between Guide and L
 
 Use **⌘K** or the magnifying glass next to Downloads to search all playlists. In a library dropdown, type the start of a name or navigate with the arrow keys. Escape closes the dropdown.
 
-## Playback settings in Relay 2.10.0
+## Playback settings in Relay 2.10.1
 
 Open the gear just left of Picture in Picture. Choose a playback speed from 0.5× to 2× for movies, episodes and recordings. The sleep timer stops playback after 5 to 120 minutes and continues across automatic episode changes. Select Off to cancel it.
 
@@ -99,7 +99,8 @@ Open the gear to the left of Picture in Picture and choose **Subtitles**. Relay 
 - **Settings → General → Movie and episode downloads** defaults to **Playback speed**. Relay uses FFmpeg to read one remote title at roughly its running time, then creates the MP4 locally with AAC. Keep Relay open through conversion. Progress shows media time and a percentage when duration is available. Network buffering, seeks and HLS segments can cause bursts. Providers may still identify downloads. If a file needs seeking on a server that cannot seek, choose **Fast** and retry.
 - In **Fast** mode, for direct files, Relay shows bytes received and transfer speed. When the server reports a total size, Relay can also show progress and estimated time remaining. Large files can use two simultaneous requests when the server supports byte ranges. Relay checks each range and can fall back to a single transfer.
 - In **Fast** mode Relay keeps compatible MP4 files intact, including surround sound, after checking video and audio playback in macOS. Sources without an audio track fail this check. Conversions require FFmpeg from Homebrew, /usr/local/bin or the installed ClipGrab app. Converted files use H.264 when video conversion is needed and 48 kHz AAC audio. Conversion omits embedded subtitles and chapter metadata. Allow space for both files and grant Downloads folder access if prompted. Use content you have permission to save. Protected streams and sources that block downloads may fail.
-- Player controls start hidden. Move the pointer over the video to show them. The playback bar and window controls fade in together, then begin fading out after three seconds without movement. Moving the pointer during a fade brings them back. Reduce Motion skips the fades. They stay available while the captions menu is open. Space still pauses and resumes VLC.
+- During playback, Relay keeps the display awake and prevents the idle screen saver, including in Picture in Picture and Multiview. Pausing, finishing or closing playback restores normal idle behavior.
+- Player controls start hidden. Move the pointer over the video to show them. The playback bar and window controls fade in together, then begin fading out after three seconds without movement. The pointer hides at the same time. Move it to bring everything back. Reduce Motion skips the fades. They stay available while the player settings menu is open. Space still pauses and resumes VLC.
 
 ## Automatic guides and TV show posters
 
