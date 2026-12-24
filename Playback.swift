@@ -229,6 +229,50 @@ private final class FloatingSurface:NSView {
     }
 }
 
+// Owned by a player window, never by background recordings or channel previews.
+final class PlaybackIdle {
+    private var activity: NSObjectProtocol?
+    private var cursorHidden = false
+    private var timer: Timer?
+
+    func playing(_ active: Bool) {
+        if active, activity == nil {
+            activity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated, .idleDisplaySleepDisabled], reason: "Relay video playback")
+        } else if !active, let activity {
+            ProcessInfo.processInfo.endActivity(activity)
+            self.activity = nil
+        }
+    }
+
+    func restoreCursor() {
+        guard cursorHidden else { return }
+        NSCursor.setHiddenUntilMouseMoves(false)
+        cursorHidden = false
+    }
+
+    func schedule(in window: NSWindow?, onIdle: @escaping () -> Bool) {
+        restoreCursor()
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self, weak window] _ in
+            guard let self, let window, onIdle(), window.isKeyWindow, window.isVisible,
+                  NSEvent.pressedMouseButtons == 0,
+                  NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber
+            else { return }
+            NSCursor.setHiddenUntilMouseMoves(true)
+            self.cursorHidden = true
+        }
+    }
+
+    func stop() {
+        timer?.invalidate()
+        restoreCursor()
+        playing(false)
+    }
+
+    deinit { stop() }
+}
+
 private final class TVWindow: NSWindowController, NSWindowDelegate {
     var url: URL, metadata: [String:String]
     var upcoming: ArraySlice<MediaItem> = []
@@ -247,7 +291,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     var monitor: Any?
     let controls = NSStackView()
     var motion:Any?
-    var hideTimer:Timer?
+    private let idle = PlaybackIdle()
     let record=LiveRecordButton()
     var timeShift:LiveTimeShift?
     private let liveButton=NSButton()
@@ -550,18 +594,24 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     func showOnMovement(){
         applyOpacity(0)
         window?.acceptsMouseMovedEvents=true
-        motion=NSEvent.addLocalMonitorForEvents(matching:[.mouseMoved,.leftMouseDragged,.rightMouseDragged]){[weak self] event in
+        motion=NSEvent.addLocalMonitorForEvents(matching:[.mouseMoved,.leftMouseDown,.rightMouseDown,.leftMouseDragged,.rightMouseDragged,.leftMouseUp,.rightMouseUp]){[weak self] event in
             if let self, event.window === self.window {self.mouseActivity()}
             return event
         }
+        scheduleHide()
     }
+    func windowDidResignKey(_ notification:Notification){idle.restoreCursor()}
+    func windowDidBecomeKey(_ notification:Notification){scheduleHide()}
     func mouseActivity(){
-        hideTimer?.invalidate()
         showControls(true)
-        hideTimer=Timer.scheduledTimer(withTimeInterval:3,repeats:false){[weak self] _ in
-            guard let self else{return}
-            if self.captions.menuVisible{self.mouseActivity();return}
+        scheduleHide()
+    }
+    private func scheduleHide(){
+        idle.schedule(in:window){[weak self] in
+            guard let self else{return false}
+            if self.captions.menuVisible || self.seek.dragging {self.scheduleHide();return false}
             self.showControls(false)
+            return true
         }
     }
     var player: Handle?
@@ -942,6 +992,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
 
     func update() {
         guard !seek.dragging else { return }
+        idle.playing(native?.timeControlStatus == .playing || player.map { VLC.shared?.state($0) == 3 } == true)
         if let native, let item = native.currentItem, timeShift != nil {
             updateLive(native, item)
             return
@@ -1143,7 +1194,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         captions.stop()
         timer?.invalidate()
         fadeLink?.invalidate();fadeLink=nil
-        hideTimer?.invalidate()
+        idle.stop()
         if let motion{NSEvent.removeMonitor(motion)}
         if let monitor { NSEvent.removeMonitor(monitor) }
         releasePlayer {}
@@ -1151,6 +1202,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func releasePlayer(_ completion: @escaping () -> Void) {
+        idle.playing(false)
         lastPicture = nil
         NotificationCenter.default.removeObserver(self,name:AVPlayerItem.didPlayToEndTimeNotification,object:nil)
         NotificationCenter.default.removeObserver(self,name:AVPlayerItem.timeJumpedNotification,object:nil)

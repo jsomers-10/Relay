@@ -112,7 +112,9 @@ final class ChannelPane:NSView {
         status.stringValue="Channel unavailable"
         retry.isHidden=false
     }
+    private(set) var isPlaying = false
     func check(){
+        isPlaying = false
         let ready:Bool
         if let p=player,let vlc=VLC.shared {
             let state=vlc.state(p)
@@ -122,6 +124,7 @@ final class ChannelPane:NSView {
             if av.currentItem?.status == .failed {failed();return}
             ready=av.timeControlStatus == .playing
         }else{return}
+        isPlaying = ready
         if ready {
             status.isHidden=true
             retry.isHidden=true
@@ -156,6 +159,16 @@ final class ChannelPane:NSView {
 }
 
 final class Multiview:NSWindowController, NSWindowDelegate {
+    private let idle = PlaybackIdle()
+    private var motion: Any?
+    private func scheduleHide(){
+        idle.schedule(in:window){[weak self] in
+            guard let self, let point = self.window?.mouseLocationOutsideOfEventStream else{return false}
+            return self.panes.contains { $0.isPlaying && $0.frame.contains(point) }
+        }
+    }
+    func windowDidResignKey(_ notification:Notification){idle.restoreCursor()}
+    func windowDidBecomeKey(_ notification:Notification){scheduleHide()}
     static private(set) var current:Multiview?
     private(set) var panes=[ChannelPane]()
     private var timer:Timer?
@@ -175,7 +188,9 @@ final class Multiview:NSWindowController, NSWindowDelegate {
         controller.listen(to:controller.panes.first)
         controller.panes.forEach{$0.start()}
         controller.timer=Timer.scheduledTimer(withTimeInterval:0.5,repeats:true){ [weak controller] _ in
-            controller?.panes.forEach{$0.check()}
+            guard let controller else{return}
+            controller.panes.forEach{$0.check()}
+            controller.idle.playing(controller.panes.contains{$0.isPlaying})
         }
     }
     init(_ items:[MediaItem],source:String){
@@ -183,6 +198,11 @@ final class Multiview:NSWindowController, NSWindowDelegate {
         super.init(window:w)
         w.isReleasedWhenClosed=false
         w.delegate=self
+        w.acceptsMouseMovedEvents=true
+        motion=NSEvent.addLocalMonitorForEvents(matching:[.mouseMoved,.leftMouseUp,.rightMouseUp]){[weak self] event in
+            if let self, event.window === self.window {self.scheduleHide()}
+            return event
+        }
         w.title="Multiview"
         w.titleVisibility = .hidden
         w.titlebarAppearsTransparent=true
@@ -254,6 +274,8 @@ final class Multiview:NSWindowController, NSWindowDelegate {
         arrange()
     }
     func windowWillClose(_ notification:Notification){
+        idle.stop()
+        if let motion {NSEvent.removeMonitor(motion)}
         timer?.invalidate()
         timer=nil
         for pane in panes {pane.owner=nil;pane.stop()}
