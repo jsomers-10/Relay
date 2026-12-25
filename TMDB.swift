@@ -1,9 +1,12 @@
 import Foundation
 import Security
+import LocalAuthentication
 
 // Only the native settings sheet handles the user's TMDB credential.
 enum TMDBKey {
-    static let query:[String:Any] = [
+    // These identifiers and the login Keychain backend predate 2.10.2.
+    // Neither the release version nor the signing hash belongs in this lookup.
+    private static let query:[String:Any] = [
         kSecClass as String:kSecClassGenericPassword,
         kSecAttrService as String:"local.relay.iptv.tmdb",
         kSecAttrAccount as String:"metadata"
@@ -11,9 +14,14 @@ enum TMDBKey {
     enum Read {
         case saved(String), missing, unavailable(OSStatus)
     }
-    static func read() -> Read {
+    static func read(interactive:Bool = true) -> Read {
         var q = query
         q[kSecReturnData as String] = true
+        if !interactive {
+            let context = LAContext()
+            context.interactionNotAllowed = true
+            q[kSecUseAuthenticationContext as String] = context
+        }
         var result:CFTypeRef?
         let status = SecItemCopyMatching(q as CFDictionary,&result)
         if status == errSecItemNotFound {return .missing}
@@ -22,17 +30,17 @@ enum TMDBKey {
               !value.isEmpty else {return .unavailable(errSecDecode)}
         return .saved(value)
     }
-    static func save(_ value:String?) -> Bool {
-        guard let value else {
-            let status = SecItemDelete(query as CFDictionary)
-            return status == errSecSuccess || status == errSecItemNotFound
-        }
-        let fields = [kSecValueData as String:Data(value.utf8)]
-        let status = SecItemUpdate(query as CFDictionary,fields as CFDictionary)
-        if status == errSecItemNotFound {
-            return SecItemAdd(query.merging(fields){_,new in new} as CFDictionary,nil) == errSecSuccess
-        }
-        return status == errSecSuccess
+    // Setup is insert-only. If another copy saved a key since lookup, read
+    // that item again instead of overwriting a credential we couldn't access.
+    static func insert(_ value:String) -> OSStatus {
+        var item = query
+        item[kSecValueData as String] = Data(value.utf8)
+        return SecItemAdd(item as CFDictionary,nil)
+    }
+
+    static func disconnect() -> Bool {
+        let status = SecItemDelete(query as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
     }
 }
 
