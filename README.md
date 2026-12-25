@@ -28,7 +28,7 @@ Each channel uses a separate connection. Check your provider’s simultaneous st
 
 ## TMDB
 
-Choose **Settings → General → TMDB → Connect** and enter your own [TMDB API Read Access Token or v3 API key](https://www.themoviedb.org/settings/api). Relay verifies it and saves it in macOS Keychain. Relay retrieves the key at launch, even if its preferences were reset. Updating or reinstalling the app leaves the login Keychain item in place. If macOS asks, allow the updated Relay to access the saved item. If access was denied or your keychain was locked, open **Settings → General → TMDB → Reconnect TMDB** after unlocking it. You don’t need a new TMDB key. Only **Disconnect** removes the saved item. Watchlist works without TMDB.
+Choose **Settings → General → TMDB → Connect** and enter your own [TMDB API Read Access Token or v3 API key](https://www.themoviedb.org/settings/api). Relay verifies it and saves it in macOS Keychain. Relay retrieves the key at launch, even if its preferences were reset. Updating or reinstalling the app leaves the login Keychain item in place. On the first upgrade from an older version, macOS may ask **RelayKeychain** to access the existing TMDB item. Choose **Always Allow** for that item to remember the decision. Choosing **Allow** grants access once. If access was denied or your keychain was locked, open **Settings → General → TMDB → Reconnect TMDB** after unlocking it. You don’t need a new TMDB key. Only **Disconnect** removes the saved item. Watchlist works without TMDB.
 
 When connected, opening a movie, show or episode looks up its poster, overview, rating, genres, runtime and cast where available. When TMDB supplies a trailer, click **Trailer** to open YouTube or Vimeo in your browser. Select the TMDB rating to open the corresponding title on TMDB. Relay sends the title or TMDB ID and relevant year, season and episode numbers. Results are cached in memory. If a match is ambiguous or unavailable, Relay keeps the playlist details. See the [TMDB API usage and attribution requirements](https://developer.themoviedb.org/docs/faq).
 
@@ -78,7 +78,7 @@ Choose **Settings → General → Live TV layout** to switch between Guide and L
 
 Use **⌘K** or the magnifying glass next to Downloads to search all playlists. In a library dropdown, type the start of a name or navigate with the arrow keys. Escape closes the dropdown.
 
-## Playback settings in Relay 2.10.2
+## Playback settings in Relay 2.10.3
 
 Open the gear just left of Picture in Picture. Choose a playback speed from 0.5× to 2× for movies, episodes and recordings. The sleep timer stops playback after 5 to 120 minutes and continues across automatic episode changes. Select Off to cancel it.
 
@@ -127,7 +127,11 @@ On compatible HTTPS playlists, opening **TV shows** retrieves the provider’s s
 
 ## Build and verification
 
-Keep the bundle identifier `local.relay.iptv`, Keychain service `local.relay.iptv.tmdb` and account `metadata` unchanged. Ad hoc builds have a different code identity after an update, so macOS may ask for permission again. Release maintainers with a Developer ID Application certificate can pin its fingerprint via `RELAY_DEVELOPER_ID_SHA1` on every build. A configured identity must be valid or the build stops. The updater’s detached ZIP signature is separate from macOS code signing.
+Keep the bundle identifier `local.relay.iptv`, Keychain service `local.relay.iptv.tmdb` and account `metadata` unchanged. Release builds use the self-signed **Relay Code Signing** identity in the release Mac’s login Keychain. The certificate alone does not prevent repeated prompts. Relay keeps the same signed RelayKeychain executable between releases. The app and helper verify each other’s signing certificate and identifiers before exchanging a credential through private pipes.
+
+On the release Mac, `build.sh` reads the public certificate fingerprint from `~/.config/relay-release/codesign.sha1`. Keep the signing identity and the private release configuration backed up securely, outside the repository. The first helper build uses `RELAY_INIT_HELPER=1` once. Subsequent builds reuse the signed executable. Changes to its source or binary stop the build for review. Replacing the helper or identity may require another Keychain approval. The ZIP signing step verifies both executables and the pinned helper before producing the separate update signature.
+
+On other Macs, local source builds without a release configuration use ad hoc signing or a Developer ID Application fingerprint specified by `RELAY_DEVELOPER_ID_SHA1`. These builds use Keychain directly.
 
 The included app was compiled on Apple silicon for the current Mac and signed locally. It is not notarized for distribution. Run `bash build.sh "$PWD/Relay.app"` in the extracted source directory with the Swift compiler and macOS SDK installed. Run parser tests with `swiftc Parser.swift ParserTests.swift -o ParserTests && ./ParserTests`.
 
