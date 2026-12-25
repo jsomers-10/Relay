@@ -409,34 +409,50 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
     private var tmdbUnavailable = false
     private var readingKey = false
 
-    // Keychain is authoritative. A saved preference can be missing after an
-    // update, and a locked Keychain must never be cached as a disconnection.
-    private func restoreTMDB(connect:Bool = false, retry:Bool = true) {
-        guard tmdb == nil,!readingKey else{return}
+    // Only launch and an explicit user action can request macOS authorization.
+    // Reopening the window, unlocking the Mac and timed retries stay quiet.
+    private func restoreTMDB(connect:Bool = false, launch:Bool = false) {
+        guard tmdb == nil, !readingKey else{return}
         readingKey = true
-        defer {readingKey = false}
+        let interactive = launch || connect
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
+            let result = TMDBKey.read(interactive:interactive)
+            DispatchQueue.main.async {
+                guard let self else{return}
+                self.readingKey = false
+                self.finishTMDBRead(result,connect:connect,launch:launch)
+            }
+        }
+    }
+
+    private func finishTMDBRead(_ result:TMDBKey.Read,connect:Bool,launch:Bool) {
+        guard tmdb == nil else{return}
         let previous = tmdbUnavailable
-        switch TMDBKey.read() {
+        var retry = false
+        switch result {
         case .saved(let value):
             tmdb = TMDB(value)
             tmdbUnavailable = false
             defaults.set(true,forKey:"tmdbConnected")
         case .missing:
-            tmdbUnavailable = !connect && defaults.bool(forKey:"tmdbConnected")
-            if connect {defaults.removeObject(forKey:"tmdbConnected");connectTMDB()}
+            let expected = previous || defaults.bool(forKey:"tmdbConnected")
+            tmdbUnavailable = expected && !connect
+            retry = expected
+            if connect {
+                if expected {
+                    defaults.removeObject(forKey:"tmdbConnected")
+                    notice("No saved key was found. Choose Connect to set up TMDB again.")
+                } else {connectTMDB()}
+            }
         case .unavailable(let status):
             tmdbUnavailable = true
-            if status == errSecUserCanceled || status == errSecAuthFailed {
-                notice("Allow Relay to access your TMDB key in Keychain, then try Connect again.")
-                if started {emit("tmdbState",["connected":false,"unavailable":true,"quiet":true])}
-                return
-            }
-            if connect {notice("Unlock your login keychain, then try Connect again.")}
+            retry = status == errSecNotAvailable || status == errSecInteractionNotAllowed
+            if connect {notice("Keychain access is blocked. Unlock your login keychain and allow Relay access.")}
         }
-        if tmdbUnavailable && retry && !connect {
+        if launch && retry {
             DispatchQueue.main.asyncAfter(deadline:.now()+3) { [weak self] in
                 guard let self,self.tmdbUnavailable else{return}
-                self.restoreTMDB(retry:false)
+                self.restoreTMDB()
             }
         }
         if started && (tmdb != nil || previous != tmdbUnavailable) {
@@ -445,7 +461,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
     }
 
     @objc private func retryTMDB(_ notification:Notification) {
-        if tmdbUnavailable {restoreTMDB(retry:false)}
+        if tmdbUnavailable {restoreTMDB()}
     }
 
     func sendWatchlist() {
@@ -473,7 +489,10 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             self.notice("Checking TMDB access…")
             Task { @MainActor in
                 guard await client.validate() else {self.notice("Couldn’t connect to TMDB. Check your key and connection.");return}
-                guard TMDBKey.save(value) else {self.notice("Couldn’t save the key in Keychain.");return}
+                guard self.tmdb == nil else{return}
+                let status = await Task.detached { TMDBKey.insert(value) }.value
+                if status == errSecDuplicateItem {self.restoreTMDB(connect:true);return}
+                guard status == errSecSuccess else {self.notice("Couldn’t save the key in Keychain.");return}
                 self.tmdbUnavailable = false
                 self.tmdb = client
                 self.defaults.set(true,forKey:"tmdbConnected")
@@ -903,7 +922,8 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             let kind = a["type"] == "tv" ? "tv":"movie"
             if let url=URL(string:"https://www.themoviedb.org/\(kind)/\(id)"){NSWorkspace.shared.open(url)}
         case "tmdbDisconnect":
-            guard TMDBKey.save(nil) else {notice("Couldn’t remove the key from Keychain.");return}
+            guard tmdb != nil, !readingKey else{return}
+            guard TMDBKey.disconnect() else {notice("Couldn’t remove the key from Keychain.");return}
             tmdbUnavailable = false
             tmdb = nil
             defaults.removeObject(forKey:"tmdbConnected")
@@ -966,7 +986,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             sendHistory();sendRecordings()
             if started {state();return}
             NSWorkspace.shared.notificationCenter.addObserver(self,selector:#selector(retryTMDB(_:)),name:NSWorkspace.sessionDidBecomeActiveNotification,object:nil)
-            restoreTMDB()
+            restoreTMDB(launch:true)
             started=true
             try? fm.createDirectory(at:root,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
             let dec=JSONDecoder(); dec.dateDecodingStrategy = .millisecondsSince1970

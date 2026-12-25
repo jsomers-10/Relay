@@ -28,7 +28,7 @@ Each channel uses a separate connection. Check your provider’s simultaneous st
 
 ## TMDB
 
-Choose **Settings → General → TMDB → Connect** and enter your own [TMDB API Read Access Token or v3 API key](https://www.themoviedb.org/settings/api). Relay verifies it and saves it in macOS Keychain. Relay restores the key on launch. If Settings shows **Keychain unavailable**, unlock your login keychain and choose **Connect** to retry. After an update, macOS may ask you to allow Relay to access the saved key again. **Disconnect** removes it. This is optional and independent of Watchlist.
+Choose **Settings → General → TMDB → Connect** and enter your own [TMDB API Read Access Token or v3 API key](https://www.themoviedb.org/settings/api). Relay verifies it and saves it in macOS Keychain. Relay retrieves the key at launch, even if its preferences were reset. Updating or reinstalling the app leaves the login Keychain item in place. If macOS asks, allow the updated Relay to access the saved item. If access was denied or your keychain was locked, open **Settings → General → TMDB → Reconnect TMDB** after unlocking it. You don’t need a new TMDB key. Only **Disconnect** removes the saved item. Watchlist works without TMDB.
 
 When connected, opening a movie, show or episode looks up its poster, overview, rating, genres, runtime and cast where available. When TMDB supplies a trailer, click **Trailer** to open YouTube or Vimeo in your browser. Select the TMDB rating to open the corresponding title on TMDB. Relay sends the title or TMDB ID and relevant year, season and episode numbers. Results are cached in memory. If a match is ambiguous or unavailable, Relay keeps the playlist details. See the [TMDB API usage and attribution requirements](https://developer.themoviedb.org/docs/faq).
 
@@ -78,7 +78,7 @@ Choose **Settings → General → Live TV layout** to switch between Guide and L
 
 Use **⌘K** or the magnifying glass next to Downloads to search all playlists. In a library dropdown, type the start of a name or navigate with the arrow keys. Escape closes the dropdown.
 
-## Playback settings in Relay 2.10.1
+## Playback settings in Relay 2.10.2
 
 Open the gear just left of Picture in Picture. Choose a playback speed from 0.5× to 2× for movies, episodes and recordings. The sleep timer stops playback after 5 to 120 minutes and continues across automatic episode changes. Select Off to cancel it.
 
@@ -126,6 +126,8 @@ On compatible HTTPS playlists, opening **TV shows** retrieves the provider’s s
 - Playback uses the installed Apple silicon VLC 3 in /Applications, with AVKit as a fallback for compatible streams. Space pauses or resumes VLC. Protected streams and provider-specific sign-in systems are unsupported.
 
 ## Build and verification
+
+Keep the bundle identifier `local.relay.iptv`, Keychain service `local.relay.iptv.tmdb` and account `metadata` unchanged. Ad hoc builds have a different code identity after an update, so macOS may ask for permission again. Release maintainers with a Developer ID Application certificate can pin its fingerprint via `RELAY_DEVELOPER_ID_SHA1` on every build. A configured identity must be valid or the build stops. The updater’s detached ZIP signature is separate from macOS code signing.
 
 The included app was compiled on Apple silicon for the current Mac and signed locally. It is not notarized for distribution. Run `bash build.sh "$PWD/Relay.app"` in the extracted source directory with the Swift compiler and macOS SDK installed. Run parser tests with `swiftc Parser.swift ParserTests.swift -o ParserTests && ./ParserTests`.
 
