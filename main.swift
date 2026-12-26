@@ -824,7 +824,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             } else {showing="";filter=[:];emit("library")}
         }
     }
-    func update(_ source:Source,_ playlist:Bool,_ select:Bool=false,formToken:String=""){
+    func update(_ source:Source,_ playlist:Bool,_ select:Bool=false,formToken:String="",backgroundRefresh:Bool=false){
         let key=source.id
         guard busy.insert(key).inserted else {return}
         retry[key]=Date();state(false)
@@ -854,7 +854,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                 }
                 if old != s.catalog{updateCounts()}
                 state(key==current)
-                if !select || s.guideError==nil {notice(s.name+" · "+message)}
+                if !backgroundRefresh && (!select || s.guideError==nil) {notice(s.name+" · "+message)}
             } catch {
                 if select {
                     emit("importError",["token":formToken,"field":"url","message":error.localizedDescription])
@@ -862,14 +862,14 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                     if !playlist,let index=sources.firstIndex(where:{$0.id==key}) {
                         sources[index].guideError=error.localizedDescription
                     }
-                    notice(source.name+" · "+error.localizedDescription)
+                    if !backgroundRefresh {notice(source.name+" · "+error.localizedDescription)}
                 }
             }
         }
     }
     func automatic(_ opening:Bool){
         for s in sources where !s.guideLinks.isEmpty {
-            if (opening && (hours==0 || s.synced==nil)) || (hours>0 && Date().timeIntervalSince(s.synced ?? .distantPast)>=Double(hours)*3600 && Date().timeIntervalSince(retry[s.id] ?? .distantPast)>600) {update(s,false)}
+            if (opening && (hours==0 || s.synced==nil)) || (hours>0 && Date().timeIntervalSince(s.synced ?? .distantPast)>=Double(hours)*3600 && Date().timeIntervalSince(retry[s.id] ?? .distantPast)>600) {update(s,false,backgroundRefresh:true)}
         }
     }
     func userContentController(_ controller:WKUserContentController,didReceive m:WKScriptMessage){
