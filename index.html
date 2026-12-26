@@ -271,9 +271,9 @@ dialog:has(#preferences){width:600px;max-height:94vh}
 #updatePrompt p{line-height:1.5}
 #updatePrompt .actions{justify-content:flex-end}
 #preferences .top{padding-bottom:20px;border-bottom:1px solid var(--line);margin-bottom:20px}
-:is(#upNextSetting,#previewSetting,#stationBranding){margin:20px 0;gap:16px}
-:is(#upNextSetting,#previewSetting,#stationBranding) small{display:block;margin-top:4px;font-size:13px;color:var(--sub)}
-:is(#upNextSetting,#previewSetting,#stationBranding) button{width:68px;justify-content:center}
+:is(#upNextSetting,#previewSetting,#stationBranding,#stationLogos){margin:20px 0;gap:16px}
+:is(#upNextSetting,#previewSetting,#stationBranding,#stationLogos) small{display:block;margin-top:4px;font-size:13px;color:var(--sub)}
+:is(#upNextSetting,#previewSetting,#stationBranding,#stationLogos) button{width:68px;justify-content:center}
 #preferences h3{font-size:16px}
 #preferences .tabs button{height:32px}
 dialog:has(#preferences) > .actions{z-index:2;position:sticky;bottom:-24px;background:#191e25;padding:16px 4px 20px;margin-inline:-4px;margin-bottom:-24px}
@@ -1742,14 +1742,26 @@ document.addEventListener('scroll',stopPreview,true)
 document.addEventListener('pointerdown',stopPreview,true)
 function brandingSetting(){
  const on=state.stationBranding!==false
- return `<div class="row" id="stationBranding"><div class="grow">IPTV-org channel names and logos
+ return `<div class="row" id="stationBranding"><div class="grow">IPTV-org channel matching
  <small>Match live channels on this Mac. Unmatched channels keep playlist branding. Right-click a channel to change its match.</small></div>
- <div class="tabs" role="group" aria-label="IPTV-org channel names and logos">${[true,false].map(v=>`<button aria-pressed="${on===v}" class="${on===v?'sel':''}" onclick="setBranding(${v})">${v?'On':'Off'}</button>`).join('')}</div></div>`
+ <div class="tabs" role="group" aria-label="IPTV-org channel matching">${[true,false].map(v=>`<button aria-pressed="${on===v}" class="${on===v?'sel':''}" onclick="setBranding(${v})">${v?'On':'Off'}</button>`).join('')}</div></div>`
 }
 function setBranding(enabled){
  state.stationBranding=enabled
  $('stationBranding').outerHTML=brandingSetting()
+ $('stationLogos').outerHTML=stationLogoSetting()
  send('stationBranding',{enabled:String(enabled)})
+}
+function stationLogoSetting(){
+ const on=state.stationLogos===true,disabled=state.stationBranding===false
+ return `<div class="row" id="stationLogos"><div class="grow">IPTV-org channel logos
+ <small>Use directory logos for matched channels.</small></div>
+ <div class="tabs" role="group" aria-label="IPTV-org channel logos">${[true,false].map(v=>`<button aria-pressed="${on===v}" class="${on===v?'sel':''}" onclick="setStationLogos(${v})" ${disabled?'disabled':''}>${v?'On':'Off'}</button>`).join('')}</div></div>`
+}
+function setStationLogos(enabled){
+ state.stationLogos=enabled
+ $('stationLogos').outerHTML=stationLogoSetting()
+ send('stationLogos',{enabled:String(enabled)})
 }
 let stationHits=[],stationRequest=0,stationTimer
 function stationEditor(channel=groupChannel){
@@ -1848,7 +1860,7 @@ function updateState(value){
  }
 }
 function settings(playlists=false){
- box(`<div id="preferences"><div class="row top"><h2>Settings</h2><div class="tabs push">${btn('General','settings()',playlists?'':'sel')}${btn('Playlists','settings(true)',playlists?'sel':'')}</div></div>${playlists?'<div id="sourceRows"></div>':`<div class="row" id="softwareUpdate"></div><div class="betaLinks" id="betaLinks">${betaLinks()}</div>${tmdbSettings()}<div>Live TV layout</div><div class="tabs" role="group" aria-label="Live TV layout" id="viewSetting">${viewButtons()}</div><label for="frequency">Automatic guide refresh</label><select id="frequency" onchange="send('hours',{value:this.value})">${options([[0,'When Relay opens'],...Array.from({length:23},(_,i)=>[i+2,'Every '+(i+2)+' hours'])],state.hours)}</select><p>Relay refreshes while open and catches up at launch. Times use your Mac’s time zone.</p>${timeShiftSetting()}${brandingSetting()}${previewSetting()}${upNextSetting()}<label for="speed">Movie and episode downloads</label><select id="speed" onchange="send('speed',{value:this.value})">${options([['paced','Playback speed'],['fast','Fast']],state.fastDownloads?'fast':'paced')}</select><p>Playback speed saves one title at a time in real time using FFmpeg. Fast can download two parts at once. Providers may detect either mode.</p>${accentControls()}`}</div><div class="row actions">${btn('Add playlist','edit()','','add')}${btn('Done','closeBox()','push primary')}</div>`)
+ box(`<div id="preferences"><div class="row top"><h2>Settings</h2><div class="tabs push">${btn('General','settings()',playlists?'':'sel')}${btn('Playlists','settings(true)',playlists?'sel':'')}</div></div>${playlists?'<div id="sourceRows"></div>':`<div class="row" id="softwareUpdate"></div><div class="betaLinks" id="betaLinks">${betaLinks()}</div>${tmdbSettings()}<div>Live TV layout</div><div class="tabs" role="group" aria-label="Live TV layout" id="viewSetting">${viewButtons()}</div><label for="frequency">Automatic guide refresh</label><select id="frequency" onchange="send('hours',{value:this.value})">${options([[0,'When Relay opens'],...Array.from({length:23},(_,i)=>[i+2,'Every '+(i+2)+' hours'])],state.hours)}</select><p>Relay refreshes while open and catches up at launch. Times use your Mac’s time zone.</p>${timeShiftSetting()}${brandingSetting()}${stationLogoSetting()}${previewSetting()}${upNextSetting()}<label for="speed">Movie and episode downloads</label><select id="speed" onchange="send('speed',{value:this.value})">${options([['paced','Playback speed'],['fast','Fast']],state.fastDownloads?'fast':'paced')}</select><p>Playback speed saves one title at a time in real time using FFmpeg. Fast can download two parts at once. Providers may detect either mode.</p>${accentControls()}`}</div><div class="row actions">${btn('Add playlist','edit()','','add')}${btn('Done','closeBox()','push primary')}</div>`)
  renderUpdate();refreshSources();theme(state.accent||'#79baff')
 }
 function edit(existing=false,s={}){
@@ -2134,7 +2146,7 @@ function details(i,p){
  detailListing=p?{item:i,listing:p}:null
  const point=findPoint(i)
  const ref=data.page&&i.kind=="series"?"episodeItems":"data.items"
- box(`<div class="row space">${art(i,p?.icon)}<div class="grow"><h2>${esc(p?.title||i.title)}</h2><p>${esc(p?i.title+' · '+date(p.start)+' '+span(p):i.kind=='live'||(group&&group!=starGroup)?i.group:i.metadata.year||'')}</p><div class="row">${btn(i.kind=='live'?'Watch live':point?'Resume '+runtime(point.position):'Play','play('+ref+'['+i.index+'])','primary','play')}${point&&i.kind!='live'?btn("Start over","play("+ref+"["+i.index+"],true)","clear"):''}</div></div>${btn('','closeBox()','clear','close','Close')}</div>${i.kind!='live'?'<p id="synopsis"></p>':[p?.subtitle,p?.description,i.description].filter(Boolean).map(t=>'<p>'+esc(t)+'</p>').join('')}<div class="row space">${fav(i,i.kind=='series')}${state.stationBranding!==false&&i.kind==='live'?btn('Channel match','stationEditor(data.items['+i.index+'])','clear blue'):''}${i.kind!='live'?bookmark(i):''}${p?'<div class="row" id="detailSchedule">'+planControls(i,p)+'</div>':''}${i.kind!='live'?btn('Download MP4','download('+ref+'['+i.index+'])','','download'):''}</div><div class="row">${i.stationID?'':[...new Set([i.logo,i.cover,data?.logos?.[i.id]].filter(x=>x&&x!=(p?.icon||i.cover)))].map(x=>art(i,x)).join('')}</div>${p?'<details><summary>Program information</summary>'+fields(p.metadata)+'</details>':''}<details><summary>Playlist information</summary>${fields(i.metadata)}<pre>${esc(data.header+'\n'+i.raw)}</pre></details>${i.kind=='series'?btn('Episodes','openItem('+(data.page?episodeParent:i.index)+','+i.season+')','clear','left'):''}`)
+ box(`<div class="row space">${art(i,p?.icon)}<div class="grow"><h2>${esc(p?.title||i.title)}</h2><p>${esc(p?i.title+' · '+date(p.start)+' '+span(p):i.kind=='live'||(group&&group!=starGroup)?i.group:i.metadata.year||'')}</p><div class="row">${btn(i.kind=='live'?'Watch live':point?'Resume '+runtime(point.position):'Play','play('+ref+'['+i.index+'])','primary','play')}${point&&i.kind!='live'?btn("Start over","play("+ref+"["+i.index+"],true)","clear"):''}</div></div>${btn('','closeBox()','clear','close','Close')}</div>${i.kind!='live'?'<p id="synopsis"></p>':[p?.subtitle,p?.description,i.description].filter(Boolean).map(t=>'<p>'+esc(t)+'</p>').join('')}<div class="row space">${fav(i,i.kind=='series')}${state.stationBranding!==false&&i.kind==='live'?btn('Channel match','stationEditor(data.items['+i.index+'])','clear blue'):''}${i.kind!='live'?bookmark(i):''}${p?'<div class="row" id="detailSchedule">'+planControls(i,p)+'</div>':''}${i.kind!='live'?btn('Download MP4','download('+ref+'['+i.index+'])','','download'):''}</div><div class="row">${i.logo?.startsWith('relaylogo:')?'':[...new Set([i.logo,i.cover,data?.logos?.[i.id]].filter(x=>x&&x!=(p?.icon||i.cover)))].map(x=>art(i,x)).join('')}</div>${p?'<details><summary>Program information</summary>'+fields(p.metadata)+'</details>':''}<details><summary>Playlist information</summary>${fields(i.metadata)}<pre>${esc(data.header+'\n'+i.raw)}</pre></details>${i.kind=='series'?btn('Episodes','openItem('+(data.page?episodeParent:i.index)+','+i.season+')','clear','left'):''}`)
  if(i.kind!='live')describe(i)
 }
 function refreshWindow(){

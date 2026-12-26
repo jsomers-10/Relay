@@ -531,7 +531,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             let display=prefs.display(item,source)
             rows[n]["title"]=display.title
             rows[n]["logo"]=display.logo
-            if display.stationID != nil {rows[n]["cover"]=item.logo}
+            if display.logo.hasPrefix("relaylogo:") {rows[n]["cover"]=item.logo}
         }
         emit("historyState",["items":rows])
     }
@@ -747,7 +747,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             if let key=s.catalog{row["count"]=counts[key]}else{row["count"]=s.playlist.items.count}
             return row
         }
-        emit("setStatus",["stationBranding":branding.enabled,"tmdbArtwork":defaults.object(forKey:"tmdbArtwork") as? Bool ?? true,"channelPreviews":previewsEnabled,"tmdb":tmdb != nil,"tmdbUnavailable":tmdbUnavailable,"sources":list,"accent":accent,"active":current,"view":defaults.string(forKey:"guideView") ?? "grid","hours":hours,"showUpNext":showUpNext,"timeShiftMinutes":LiveTimeShift.minutes,"timeShiftDurations":LiveTimeShift.durations,"fastDownloads":defaults.bool(forKey:"fastDownloads"),"busy":Array(busy)])
+        emit("setStatus",["stationBranding":branding.enabled,"stationLogos":branding.logosEnabled,"tmdbArtwork":defaults.object(forKey:"tmdbArtwork") as? Bool ?? true,"channelPreviews":previewsEnabled,"tmdb":tmdb != nil,"tmdbUnavailable":tmdbUnavailable,"sources":list,"accent":accent,"active":current,"view":defaults.string(forKey:"guideView") ?? "grid","hours":hours,"showUpNext":showUpNext,"timeShiftMinutes":LiveTimeShift.minutes,"timeShiftDurations":LiveTimeShift.durations,"fastDownloads":defaults.bool(forKey:"fastDownloads"),"busy":Array(busy)])
         if reload {
             sendWatchlist()
             revision += 1
@@ -849,7 +849,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
         let key=a["id"] ?? current
         let src=sources.first{$0.id==key}
         defer {
-            if ["view","hours","previewSetting","upNext","speed","accent","timeShift","favorite","removeSaved","watchlist","setGroups","shortcuts","stationBranding","tmdbArtwork","save","remove"].contains(op) {backup()}
+            if ["view","hours","previewSetting","upNext","speed","accent","timeShift","favorite","removeSaved","watchlist","setGroups","shortcuts","stationBranding","stationLogos","tmdbArtwork","save","remove"].contains(op) {backup()}
         }
         switch op {
         case "setGroups":
@@ -876,14 +876,15 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                 backup()
             }
             sendPreferences()
-        case "stationBranding":
-            defaults.set(a["enabled"]=="true",forKey:"stationBranding")
+        case "stationBranding","stationLogos":
+            defaults.set(a["enabled"]=="true",forKey:op)
             sendHistory();sendRecordings();state()
         case "stationSearch":
             guard let text=a["query"],let token=a["token"],text.count<=120 else{return}
+            let includeLogos=branding.enabled && branding.logosEnabled
             stationLookup?.cancel()
             stationLookup=Task { @MainActor in
-                let results=await Task.detached {StationDirectory.shared.search(text)}.value
+                let results=await Task.detached {StationDirectory.shared.search(text,includeLogos:includeLogos)}.value
                 if !Task.isCancelled {self.emit("stationResults",["token":token,"results":results])}
             }
         case "stationChoice":

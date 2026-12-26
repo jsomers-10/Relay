@@ -25,7 +25,7 @@ private struct SearchEntry {
         let series = item.kind == "series"
         let name = series ? item.show : item.title
         hit = SearchHit(source:source, id:item.id, kind:item.kind, title:name,
-                        image:item.stationID != nil ? item.logo : series ? (item.seriesPoster ?? item.cover) : (item.cover.isEmpty ? item.logo : item.cover))
+                        image:item.logo.hasPrefix("relaylogo:") ? item.logo : series ? (item.seriesPoster ?? item.cover) : (item.cover.isEmpty ? item.logo : item.cover))
         let metadata = item.metadata
         let parsed = item.kind == "live" ? nil : TMDB.searchTitle(item)
         title = searchText(parsed?.0 ?? name)

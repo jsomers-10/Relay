@@ -65,7 +65,7 @@ struct StationDirectory: Decodable {
         guard let row=stations[key],!row[2].isEmpty else{return ""}
         return "relaylogo://station/"+(key.addingPercentEncoding(withAllowedCharacters:.alphanumerics) ?? "")
     }
-    func search(_ text:String)->[[String:String]] {
+    func search(_ text:String,includeLogos:Bool)->[[String:String]] {
         let q=Self.normalize(text)
         guard !q.isEmpty else{return []}
         var keys=Set(names[q] ?? [])
@@ -85,16 +85,18 @@ struct StationDirectory: Decodable {
             return a<b
         }.prefix(60).compactMap { key in
             guard let row=stations[key] else{return nil}
-            return ["id":key,"name":row[0],"country":row[1],"logo":logo(key)]
+            return ["id":key,"name":row[0],"country":row[1],"logo":includeLogos ? logo(key):""]
         }
     }
 }
 
 struct StationPreferences:Equatable {
     let enabled:Bool
+    let logosEnabled:Bool
     let choices:[String:String]
     init(_ defaults:UserDefaults) {
         enabled=defaults.object(forKey:"stationBranding") as? Bool ?? true
+        logosEnabled=defaults.bool(forKey:"stationLogos")
         choices=defaults.dictionary(forKey:"stationChoices") as? [String:String] ?? [:]
     }
     static func key(_ item:MediaItem,_ source:String)->String {
@@ -111,8 +113,10 @@ struct StationPreferences:Equatable {
         copy.stationID=id
         copy.playlistTitle=item.title
         copy.title=row[0]
-        let image=db.logo(id)
-        if !image.isEmpty {copy.logo=image}
+        if logosEnabled {
+            let image=db.logo(id)
+            if !image.isEmpty {copy.logo=image}
+        }
         return copy
     }
 }
