@@ -523,7 +523,6 @@ dialog:has(#channelMenu){width:380px;padding:18px}
 #channelMenu p{color:var(--sub)}
 #channelMenu h2{font-size:18px;overflow-wrap:anywhere}
 .station:focus-visible,.slot:focus-visible,.entry:focus-visible{outline:2px solid var(--bright);outline-offset:-3px}
-#remoteLookup{font-size:13px}
 #hero .guideFix{padding:0;height:26px;justify-content:start}
 #hero .guideFix button{padding:0;height:24px}
 #hero .guideFix:empty{display:none}
@@ -1591,7 +1590,7 @@ function updateGrip(){
 }
 window.addEventListener('resize',updateGrip)
 modal.addEventListener('close',updateGrip)
-let searchSerial=0, searchTimer, peopleTimer, searchHits=[], searchKind='', remoteSearch=false, pendingSearch
+let searchSerial=0, searchTimer, peopleTimer, searchHits=[], searchKind='', pendingSearch
 const searchKinds={'':'All',live:'Live TV',movie:'Movies',series:'TV shows',people:'People'}
 const searchPrompts={
  '':['Search all playlists','channel, movie, TV show or person'],
@@ -1603,11 +1602,10 @@ const searchPrompts={
 function universalSearch(){
  searchReturn=null
  searchKind=''
- remoteSearch=false
  box(`<section id="universal" aria-label="Search all playlists">
  <div class="row"><div class="search">${icon('search')}<input id="everywhere" aria-label="Search all playlists" autocomplete="off" spellcheck="false" placeholder="Search all playlists" maxlength="100" oninput="queueSearch()"></div>
  ${btn('','closeBox()','clear','close','Close search')}</div>
- <div class="row scope"><div class="tabs">${Object.entries(searchKinds).map(([key,label])=>`<button data-scope="${key}" onclick="changeScope(this)">${label}</button>`).join('')}</div><button id="remoteLookup" class="clear blue" onclick="runSearch(true)">Search TMDB</button><small class="push" id="hitCount" aria-live="polite"></small></div>
+ <div class="row scope"><div class="tabs">${Object.entries(searchKinds).map(([key,label])=>`<button data-scope="${key}" onclick="changeScope(this)">${label}</button>`).join('')}</div><small class="push" id="hitCount" aria-live="polite"></small></div>
  <div id="searchList"></div>
 </section>`)
  $('everywhere').focus()
@@ -1634,18 +1632,16 @@ function changeScope(button){
  $('everywhere').focus()
  if(searchKind==='people'){
   if(resetSearch())searchPeople()
- }else runSearch(false)
+ }else runSearch()
 }
 function resetSearch(){
  clearTimeout(peopleTimer)
  peopleRows=[]
  clearTimeout(searchTimer)
  ++searchSerial
- remoteSearch=false
  $('searchList').innerHTML=''
  $('hitCount').textContent=''
  const value=$('everywhere').value.trim()
- $('remoteLookup').hidden=!value||!state.tmdb||['people','live'].includes(searchKind)
  const [placeholder,subject]=searchPrompts[searchKind]
  $('everywhere').placeholder=placeholder
  $('everywhere').setAttribute('aria-label',placeholder)
@@ -1667,24 +1663,22 @@ function queueSearch(){
  openWhenReady=false
  if(!resetSearch())return
  if(searchKind==='people')peopleTimer=setTimeout(()=>searchPeople(),300)
- else searchTimer=setTimeout(()=>runSearch(false),180)
+ else searchTimer=setTimeout(()=>runSearch(),180)
 }
-function runSearch(remote,limit=60){
+function runSearch(limit=60){
  clearTimeout(searchTimer)
  if(!modal.open||!$('everywhere'))return
  const query=$('everywhere').value.trim()
- if(remote&&searchKind==='live')return
  const latestSearchScroll=$('searchList').scrollTop
  if(!resetSearch())return
- remoteSearch=remote
 
  $('searchList').dataset.scroll=String(limit>60?latestSearchScroll:0)
  $('searchList').innerHTML='<div id="actorMatches"></div><div id="titleMatches"></div>'
- $('titleMatches').innerHTML=remote?'<p>Searching TMDB…</p>':'<p>Searching playlists…</p>'
- if(!remote&&!searchKind&&state.tmdb&&/\p{L}/u.test(query)&&!/[\/@=?]/.test(query)){
+ $('titleMatches').innerHTML='<p>Searching playlists…</p>'
+ if(!searchKind&&state.tmdb&&/\p{L}/u.test(query)&&!/[\/@=?]/.test(query)){
   peopleTimer=setTimeout(()=>searchPeople(),120)
  }
- send('searchLibrary',{query,kind:searchKind,token:String(searchSerial),metadata:String(remote),limit:String(limit)})
+ send('searchLibrary',{query,kind:searchKind,token:String(searchSerial),limit:String(limit)})
 }
 function searchResults({token,json,count,error}){
  if(!modal.open||!$('searchList')||token!==String(searchSerial))return
@@ -1695,12 +1689,12 @@ function searchResults({token,json,count,error}){
  $('hitCount').textContent=error?'':count.toLocaleString()+(count===1?' title':' titles')
  if(!searchHits.length){
   openWhenReady=false
-  list.innerHTML='<p class="noMatches">'+esc(error||(remoteSearch?'No matching TMDB titles in your playlists.':'No matches. Try another spelling.'))+'</p>'
+  list.innerHTML='<p class="noMatches">'+esc(error||'No matches. Try another spelling.')+'</p>'
   return
  }
  list.innerHTML=searchResultRows()
  if(openWhenReady){openWhenReady=false;list.querySelector('[data-result]')?.click();return}
- if(searchHits.length<count)list.innerHTML+='<button onclick="runSearch(remoteSearch,searchHits.length+60)">Show more</button>'
+ if(searchHits.length<count)list.innerHTML+='<button onclick="runSearch(searchHits.length+60)">Show more</button>'
  if(y)$('searchList').scrollTop=y
 }
 let peopleRows=[], nextPeoplePage=0, peopleScroll=0
@@ -1725,7 +1719,7 @@ function personRows(limit=peopleRows.length){
   <span class="grow ell">${esc(person.name)}<small class="ell">${esc(person.knownFor)}</small></span></button>`).join('')
 }
 function showPeople(){
- if(searchKind===''){runSearch(false);return}
+ if(searchKind===''){runSearch();return}
  ++searchSerial
  $('hitCount').textContent=peopleRows.length+(peopleRows.length===1?' person':' people')
  const list=$('searchList')
@@ -2306,13 +2300,13 @@ let searchReturn=null,openWhenReady=false
 function rememberResults(index){
  const section=$('universal')
  if(!section)return
- searchReturn={section,scroll:$('searchList').scrollTop,index,hits:searchHits,people:peopleRows,scope:searchKind,remote:remoteSearch}
+ searchReturn={section,scroll:$('searchList').scrollTop,index,hits:searchHits,people:peopleRows,scope:searchKind}
 }
 function backToResults(){
  if(!searchReturn)return
- const {section,scroll,index,hits,people,scope,remote}=searchReturn
+ const {section,scroll,index,hits,people,scope}=searchReturn
  searchReturn=null
- searchHits=hits;peopleRows=people;searchKind=scope;remoteSearch=remote
+ searchHits=hits;peopleRows=people;searchKind=scope
  ++searchSerial
  box(section)
  $('searchList').scrollTop=scroll

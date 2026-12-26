@@ -23,7 +23,7 @@ Open Relay.app and choose **Add playlist**. Enter a name and a link or browse fo
 
 Press **⌘K** or click the magnifying glass in the header. Type a title or channel name, then select a result. Return opens the first result from the search field or the focused result when navigating with the arrow keys. Choose **Results** from the title details to return to the same search. Relay matches accents and common spelling mistakes, groups episodes by show and lists the playlist for each match.
 
-With TMDB connected, **All** and **People** automatically send search text to TMDB after a brief pause to suggest people with portraits. To search credits, genres or years, choose **Search TMDB** in **All**. You can combine a name or genre with a year. This sends the query to TMDB and matches the results to movies and shows in your playlists. General credit searches cover the first three people returned. Genre and year searches cover up to three pages of popular titles per media type. Matching by title and year can miss alternate names or confuse remakes when a playlist omits the year.
+With TMDB connected, **All** and **People** automatically send search text to TMDB after a brief pause to suggest people with portraits.
 
 Choose **People** and start typing a name to see more matches. Select a person to see their portrait, biography and movie roles matched to your playlists. Click a movie to open it or choose **← People** to return to the list.
 

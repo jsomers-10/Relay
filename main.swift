@@ -1010,17 +1010,9 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             guard let token = a["token"], let query = a["query"], !query.isEmpty else { return }
             let library = sources
             let kind = a["kind"] ?? ""
-            let remote = a["metadata"] == "true"
-            let client = tmdb
             searchTask = Task { @MainActor in
                 do {
-                    var metadata: [MetadataMatch]?
-                    if remote {
-                        guard let client else { throw Failure("Connect TMDB in Settings.") }
-                        metadata = try await client.searchMetadata(query)
-                        guard self.tmdb === client else { return }
-                    }
-                    let hits = try await self.librarySearch.results(library,query:query,kind:kind,metadata:metadata,branding:self.branding)
+                    let hits = try await self.librarySearch.results(library,query:query,kind:kind,metadata:nil,branding:self.branding)
                     try Task.checkCancellation()
                     let count = hits.count
                     let limit = max(60,Int(a["limit"] ?? "") ?? 60)
@@ -1028,7 +1020,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                     self.emit("searchResults",["token":token,"count":count,"json":String(decoding:json,as:UTF8.self)])
                 } catch {
                     if !Task.isCancelled {
-                        self.emit("searchResults",["token":token,"error":remote ? "Couldn’t search TMDB. Check your connection and try again." : "Couldn’t read a playlist. Try updating it in Settings."])
+                        self.emit("searchResults",["token":token,"error":"Couldn’t read a playlist. Try updating it in Settings."])
                     }
                 }
             }
