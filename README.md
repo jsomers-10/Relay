@@ -1,5 +1,17 @@
 # Relay
 
+## 3.0.0 Beta 1
+
+Quit the stable app with **⌘Q** before opening **Relay Beta**. Both copies use the same local library, Keychain and recording schedules. Stop active recordings and downloads before switching. Automatic updates are disabled for this local beta.
+
+- **Live TV** · Right-click a channel or use the group button beside the group picker. Create a group, add the selected channel and use the arrows to reorder groups or their members.
+- **Program details → Record series** · Record matching airings on that channel, including reruns. Relay checks new guide entries after each EPG refresh. Manage the series or skip individual airings in **Home → Recordings**. Select Play after the first few recording segments are ready to watch without stopping capture.
+- **Movies and TV shows** · Details use playlist or TMDB artwork, genres, named episodes and cast and crew credits when available. Select a person for a biography, filmography and matches in your playlists.
+- **Player settings** · Playback statistics show resolution, bitrate, video and audio codecs, frame rate and dropped frames. A dash indicates an unavailable measurement. The sleep timer can stop at the end of a movie, episode or current guide program. Delayed live playback uses the time-shifted position.
+- **Settings → Keyboard shortcuts** · Click a binding and press a new combination. Escape cancels. The default recording shortcut is **R** in a live player.
+- **Settings → OpenSubtitles** · Connect TMDB and supply an OpenSubtitles API key. Select a language to load matching captions by default. The player caches timed tracks locally for reuse. A title match may use a different cut of the video. Local subtitle files and speech recognition remain available.
+- **Settings → iCloud Drive** · Finished video copies go to **Relay/Recordings** by year. Settings, favorites, Watchlist and personal groups go to **Relay/Backups/Latest** and **Relay/Backups/Daily**. Local originals stay on the Mac. These JSON snapshots exclude playlist URLs and credentials. They are tied to the original playlist identifiers. Turning off backups leaves previous copies in place.
+
 Open Relay.app and choose **Add playlist**. Enter a name and a link or browse for a local file. Leave the guide override blank to use automatic detection. You can supply your own XMLTV or XMLTV.gz link or file instead. The optional Public TV.m3u sample contains three free broadcaster links. To use it, choose Browse beside the M3U field, select the file, and leave the XMLTV field blank.
 
 ## Search all playlists
@@ -61,12 +73,6 @@ Move your pointer over a live channel’s video. Click the red record circle to 
 
 Open **Home → Recordings** to play, stop, export or delete a recording. **Save as MP4** exports a copy to **Downloads/Relay**. Use the Downloads arrow to reveal the saved file. Recordings remain in Relay until deleted, even if you delete their playlist. Deleting a recording leaves its exported copies untouched.
 
-## App updates
-
-Relay checks the latest stable GitHub release on launch. To check manually, open **Settings → General → Check for Updates**. Choose **Install and Restart** to replace the current copy and reopen Relay. Playback closes during restart. Finish recordings, downloads and playlist refreshes first.
-
-Starting with Relay 2.4.3, updates work without a GitHub account or GitHub CLI. If an older copy asks you to sign in, download the latest macOS ZIP from [GitHub Releases](https://github.com/jsomers-10/Relay/releases/latest) and replace the old app once. Run Relay from a writable folder. The updater verifies the signed archive before extraction and checks the app version, bundle ID and macOS code signature before replacement.
-
 ## Settings
 
 - **General → Accent color** changes the header logo, running Dock icon and interface accents. Pick a swatch, choose a custom color or enter a six-digit hex value. Reset restores the original blue. The dark background stays fixed. Relay lightens very dark accents for legible text.
@@ -78,7 +84,7 @@ Choose **Settings → General → Live TV layout** to switch between Guide and L
 
 Use **⌘K** or the magnifying glass next to Downloads to search all playlists. In a library dropdown, type the start of a name or navigate with the arrow keys. Escape closes the dropdown.
 
-## Playback settings in Relay 2.10.3
+## Playback settings in Relay 3.0.0 Beta 1
 
 Open the gear just left of Picture in Picture. Choose a playback speed from 0.5× to 2× for movies, episodes and recordings. The sleep timer stops playback after 5 to 120 minutes and continues across automatic episode changes. Select Off to cancel it.
 

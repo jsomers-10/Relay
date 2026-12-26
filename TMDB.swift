@@ -1,5 +1,21 @@
 import Foundation
 
+struct TMDBCredit:Codable {
+    let id:Int
+    let name, role, portrait:String
+}
+
+struct TMDBEpisode:Encodable {
+    let number:Int
+    let title, overview, still:String
+    let runtime:Int
+}
+
+struct TMDBWork:Encodable {
+    let id:Int
+    let title,type,year,role:String
+}
+
 struct TMDBInfo:Codable {
     let id:Int
     let type:String
@@ -10,7 +26,8 @@ struct TMDBInfo:Codable {
     let rating:String
     let runtime:Int
     let genres:[String]
-    let cast:[String]
+    let backdrop:String
+    let cast,crew:[TMDBCredit]
     var trailer: [String:String]?
 }
 
@@ -19,6 +36,7 @@ actor TMDB {
     private let credential:String
     private let session:URLSession
     private var cache = [String:TMDBInfo]()
+    private var seasons = [String:[TMDBEpisode]]()
     private var genreLists = [String:[JSON]]()
     init(_ credential:String, configuration:URLSessionConfiguration = .ephemeral) {
         self.credential = credential
@@ -54,7 +72,7 @@ actor TMDB {
               !name.contains("="), !name.contains("?"), name.count < 200 else{return nil}
         var year = item.metadata["year"] ?? item.metadata["release-year"] ?? ""
         if let r = name.range(of:#"[\[(](?:19|20)\d{2}[\])]"#,options:.regularExpression) {
-            year = String(name[r].dropFirst().dropLast())
+            if year.isEmpty {year = String(name[r].dropFirst().dropLast())}
             name.removeSubrange(r)
         }
         name = name.replacingOccurrences(of:#"(?i)\s*[\[(| -]*(?:4K|UHD|FHD|HD|1080P|720P|2160P)[\]) ]*$"#,with:"",options:.regularExpression)
@@ -86,6 +104,51 @@ actor TMDB {
         return fallback
     }
 
+    private static func image(_ value:Any?,size:String)->String {
+        guard let path=value as? String,
+              path.range(of:#"^/[A-Za-z0-9_.-]+\.(jpg|png|webp)$"#,options:.regularExpression) != nil
+        else {return ""}
+        return "https://image.tmdb.org/t/p/"+size+path
+    }
+
+    private func credits(_ entries:[JSON],crew:Bool) -> [TMDBCredit] {
+        var ordered=[Int](),names=[Int:String](),pictures=[Int:String](),roles=[Int:[String]]()
+        let field = crew ? "job":"character"
+        for entry in entries {
+            guard let id=entry["id"] as? Int,id>0,let name=entry["name"] as? String else{continue}
+            if names[id] == nil {
+                ordered.append(id)
+                names[id]=name
+                pictures[id]=Self.image(entry["profile_path"],size:"w185")
+            }
+            let jobs = entry[crew ? "jobs":"roles"] as? [JSON] ?? [entry]
+            for job in jobs {
+                if let role=job[field] as? String,!role.isEmpty,roles[id]?.contains(role) != true {
+                    roles[id,default:[]].append(role)
+                }
+            }
+        }
+        return ordered.map { TMDBCredit(id:$0,name:names[$0] ?? "",role:roles[$0]?.joined(separator:", ") ?? "",portrait:pictures[$0] ?? "") }
+    }
+
+    // One request per selected season. Episode numbers can be sparse or out of order.
+    func episodes(show:Int,season:Int) async throws -> [TMDBEpisode] {
+        guard show>0,season>=0 else{return []}
+        let path="tv/\(show)/season/\(season)"
+        if let hit=seasons[path] {return hit}
+        let response=try await get(path)
+        var episodes=[TMDBEpisode]()
+        for row in response["episodes"] as? [JSON] ?? [] {
+            guard row["season_number"] as? Int == season,let n=row["episode_number"] as? Int,n>0,
+                  let title=row["name"] as? String,!title.isEmpty else{continue}
+            episodes.append(TMDBEpisode(number:n,title:title,overview:row["overview"] as? String ?? "",
+                still:Self.image(row["still_path"],size:"w300"),runtime:row["runtime"] as? Int ?? 0))
+        }
+        if seasons.count>=60 {seasons.removeAll()}
+        seasons[path]=episodes
+        return episodes
+    }
+
     func lookup(_ item:MediaItem, show:Bool) async throws -> TMDBInfo? {
         guard ["series","movie"].contains(item.kind),let (name,year) = Self.searchTitle(item) else{return nil}
         let type = item.kind == "series" ? "tv":"movie"
@@ -96,7 +159,11 @@ actor TMDB {
         if let hit = cache[key] {return hit}
         let dateKey = type == "tv" ? "first_air_date":"release_date"
         let titleKey = type == "tv" ? "name":"title"
-        var id = explicit.flatMap(Int.init)
+        // Episode requests reuse the show's match and metadata. The guest list,
+        // episode title and still are specific to the numbered episode.
+        let series = episode ? try await lookup(item,show:true) : nil
+        if episode && series==nil {return nil}
+        var id = series?.id ?? explicit.flatMap(Int.init)
         if id == nil {
             var params = ["query":name,"include_adult":"false"]
             if !year.isEmpty {params[type == "tv" ? "first_air_date_year":"primary_release_year"] = year}
@@ -111,22 +178,23 @@ actor TMDB {
         }
         guard let id,id > 0 else{return nil}
         let path = "\(type)/\(id)"
-        let base = try await get(path,["append_to_response":"credits,videos"])
-        var detail = base
-        if episode {detail = try await get(path+"/season/\(item.season)/episode/\(item.episode)",["append_to_response":"videos"])}
-        let poster = base["poster_path"] as? String ?? ""
-        let valid = poster.range(of:#"^/[A-Za-z0-9_.-]+\.(jpg|png)$"#,options:.regularExpression) != nil
+        let endpoint=episode ? path+"/season/\(item.season)/episode/\(item.episode)" : path
+        let detail=try await get(endpoint,["append_to_response":type=="tv" && !episode ? "aggregate_credits,videos":"credits,videos"])
         let score = detail["vote_average"] as? Double ?? 0
-        let people = (base["credits"] as? JSON)?["cast"] as? [JSON] ?? []
+        let credits = (detail["aggregate_credits"] ?? detail["credits"]) as? JSON ?? [:]
+        let people = (credits["cast"] as? [JSON] ?? []) + (credits["guest_stars"] as? [JSON] ?? [])
+        let backdrop=Self.image(detail[episode ? "still_path":"backdrop_path"],size:"w1280")
         let info = TMDBInfo(id:id,type:type,title:detail[titleKey] as? String ?? name,
-            overview:detail["overview"] as? String ?? "",image:valid ? "https://image.tmdb.org/t/p/w500"+poster:"",
+            overview:detail["overview"] as? String ?? "",image:series?.image ?? Self.image(detail["poster_path"],size:"w500"),
             year:String((detail[episode ? "air_date":dateKey] as? String ?? "").prefix(4)),
             rating:score > 0 ? String(format:"%.1f",score):"",
-            runtime:detail["runtime"] as? Int ?? (base["episode_run_time"] as? [Int])?.first ?? 0,
-            genres:(base["genres"] as? [JSON] ?? []).compactMap{$0["name"] as? String},
-            cast:Array(people.compactMap{$0["name"] as? String}.prefix(5)),
-            trailer:trailer(detail) ?? (episode ? trailer(base) : nil))
-        if cache.count >= 500 {cache.removeAll()}
+            runtime:detail["runtime"] as? Int ?? (detail["episode_run_time"] as? [Int])?.first ?? series?.runtime ?? 0,
+            genres:series?.genres ?? (detail["genres"] as? [JSON] ?? []).compactMap{$0["name"] as? String},
+            backdrop:backdrop.isEmpty ? series?.backdrop ?? "" : backdrop,
+            cast:self.credits(people,crew:false),
+            crew:self.credits(credits["crew"] as? [JSON] ?? [],crew:true),
+            trailer:trailer(detail) ?? series?.trailer)
+        if cache.count >= 96 {cache.removeAll()}
         cache[key] = info
         return info
     }
@@ -219,21 +287,29 @@ extension TMDB {
         return (rows.compactMap(person), page < min(500,response["total_pages"] as? Int ?? 1))
     }
 
-    func profile(_ id: Int) async throws -> (TMDBPerson,[MetadataMatch]) {
-        let response = try await get("person/\(id)",["append_to_response":"movie_credits"])
+    func profile(_ id: Int) async throws -> (TMDBPerson,[MetadataMatch],[TMDBWork]) {
+        let response = try await get("person/\(id)",["append_to_response":"combined_credits"])
         guard let actor = person(response), actor.id == id,
-              let credits = response["movie_credits"] as? JSON,
-              let cast = credits["cast"] as? [JSON] else { throw URLError(.badServerResponse) }
-        var matches = [MetadataMatch]()
-        for movie in cast {
-            guard let movieID = movie["id"] as? Int else { continue }
-            let year = String((movie["release_date"] as? String ?? "").prefix(4))
-            for field in ["title","original_title"] {
-                guard let name = movie[field] as? String, !name.isEmpty else { continue }
-                matches.append(MetadataMatch(kind:"movie",title:name,year:year,
-                    reason:movie["character"] as? String ?? "",id:movieID))
+              let credits = response["combined_credits"] as? JSON else { throw URLError(.badServerResponse) }
+        var matches = [MetadataMatch](),works=[TMDBWork](),seen=Set<String>()
+        for medium in ["cast","crew"] {
+            for work in credits[medium] as? [JSON] ?? [] {
+                guard let workID = work["id"] as? Int,workID>0,
+                      let type=work["media_type"] as? String,["tv","movie"].contains(type),
+                      seen.insert(type+String(workID)).inserted else { continue }
+                let tv=type=="tv", field=tv ? "name":"title"
+                let year = String((work[tv ? "first_air_date":"release_date"] as? String ?? "").prefix(4))
+                let role=work[medium=="crew" ? "job":"character"] as? String ?? ""
+                if let title=work[field] as? String {
+                    works.append(TMDBWork(id:workID,title:title,type:type,year:year,role:role))
+                }
+                for key in [field,"original_"+field] {
+                    guard let name = work[key] as? String, !name.isEmpty else { continue }
+                    matches.append(MetadataMatch(kind:tv ? "series":"movie",title:name,year:year,
+                        reason:role,id:workID))
+                }
             }
         }
-        return (actor,matches)
+        return (actor,matches,works.sorted{$0.year > $1.year})
     }
 }

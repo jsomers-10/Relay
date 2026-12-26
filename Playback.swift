@@ -12,6 +12,9 @@ struct VLC {
     let instance: Handle
     let location: @convention(c) (Handle, UnsafePointer<CChar>) -> Handle?
     let option: @convention(c) (Handle, UnsafePointer<CChar>) -> Void
+    let getTracks: (@convention(c) (Handle,UnsafeMutablePointer<UnsafeMutablePointer<UnsafeRawPointer?>?>) -> UInt32)?
+    let freeTracks: (@convention(c) (UnsafeMutablePointer<UnsafeRawPointer?>,UInt32) -> Void)?
+    let audioTrack, videoTrack: (@convention(c) (Handle) -> Int32)?
     let currentMedia: @convention(c) (Handle) -> Handle?
     let readStats: @convention(c) (Handle, UnsafeMutableRawPointer) -> Int32
 
@@ -81,6 +84,10 @@ struct VLC {
             location = try load("media_new_location")
             option = try load("media_add_option")
             currentMedia = try load("media_player_get_media")
+            getTracks = try? load("media_tracks_get")
+            freeTracks = try? load("media_tracks_release")
+            audioTrack = try? load("audio_get_track")
+            videoTrack = try? load("video_get_track")
             readStats = try load("media_get_stats")
             create = try load("media_player_new_from_media")
             releaseMedia = try load("media_release")
@@ -107,6 +114,28 @@ struct VLC {
 }
 
 private var activeTV: TVWindow?
+private var growingPlayer:TVWindow?
+
+// Opening a recording must not close the live window that owns its capture.
+func focusGrowingRecording(){growingPlayer?.window?.makeKeyAndOrderFront(nil)}
+func watchActiveRecording(_ url:URL,title:String,done:@escaping()->Void){
+    growingPlayer?.window?.close()
+    Multiview.current?.close()
+    if activeTV?.record.recording == nil {activeTV?.window?.close()}
+    let liveWindow=activeTV
+    let wasAudible=(liveWindow?.volume.doubleValue ?? 0)>0
+    if wasAudible {liveWindow?.mute()}
+    let tv=TVWindow(url,title,[:],false)
+    growingPlayer=tv
+    tv.finishGrowing={ [weak liveWindow] in
+        if wasAudible, let liveWindow, liveWindow.volume.doubleValue==0 {liveWindow.mute()}
+        done()
+    }
+    tv.showWindow(nil)
+    tv.window?.makeKeyAndOrderFront(nil)
+    tv.useNative()
+}
+
 var showUpNext:Bool {
     get { UserDefaults.standard.object(forKey:"showUpNext") as? Bool ?? true }
     set {
@@ -116,18 +145,21 @@ var showUpNext:Bool {
 }
 func startMultiview(_ channels:[MediaItem],source:String) -> Bool {
     guard activeTV?.record.recording == nil else{return false}
+    growingPlayer?.window?.close()
     activeTV?.window?.close()
     Multiview.present(channels,source:source)
     return true
 }
 
-func saveCurrentPlayback(){Multiview.current?.close();activeTV?.checkpoint(closing:true);activeTV?.timeShift?.stop()}
-func playMedia(_ url: URL, title: String, metadata: [String:String], live:Bool = false, ticket:WatchTicket?=nil, upcoming:ArraySlice<MediaItem> = []) {
+func saveCurrentPlayback(){growingPlayer?.window?.close();Multiview.current?.close();activeTV?.checkpoint(closing:true);activeTV?.timeShift?.stop()}
+func playMedia(_ url: URL, title: String, metadata: [String:String], live:Bool = false, ticket:WatchTicket?=nil, upcoming:ArraySlice<MediaItem> = [], programEnd: ((Date)->Date?)? = nil) {
+    growingPlayer?.window?.close()
     activeTV?.window?.close()
     Multiview.current?.close()
     let tv = TVWindow(url, title, metadata,live)
     tv.ticket=ticket
     tv.upcoming=upcoming
+    tv.programEnd=programEnd
     activeTV = tv
     tv.showWindow(nil)
     tv.window?.makeKeyAndOrderFront(nil)
@@ -304,6 +336,31 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     private var closed=false
     let captions=RelayCaptions()
     private var sleepTimer: Timer?
+    var programEnd: ((Date)->Date?)?
+    private var liveSleepEnd: Date?
+    private var endLabel:String {
+        live ? "End of program" : ticket?.item.kind == "series" ? "End of episode" : ticket == nil ? "End of recording" : "End of movie"
+    }
+    // Map the buffered playhead back to the guide clock. Keep the same
+    // anchor through a pause or seek, even as the seekable range slides.
+    private var guideOrigin: Date?
+    private func guideDate() -> Date {
+        if let item=native?.currentItem, let date=item.currentDate(){return date}
+        if let native, let guideOrigin, native.currentTime().seconds.isFinite {
+            return guideOrigin.addingTimeInterval(native.currentTime().seconds)
+        }
+        return Date()
+    }
+    private func currentProgramEnd() -> Date? {
+        let date = guideDate()
+        guard let end = programEnd?(date), end > date else{return nil}
+        return end
+    }
+    private func stats() async -> PlaybackStats {
+        if let player,let vlc=VLC.shared {return vlc.statistics(player)}
+        if let item=native?.currentItem {return await PlaybackStats.native(item)}
+        return PlaybackStats()
+    }
     private var speed: Float { captions.playbackRate ?? 1 }
     private func changeSpeed(_ rate:Float) {
         guard !live, (0.5...2).contains(rate) else { return }
@@ -317,6 +374,15 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         if let native,native.rate != 0 {native.rate = rate}
     }
     private func setSleepTimer(_ minutes:Int) {
+        if minutes == -1, live {
+            guard let end=currentProgramEnd() else {
+                captions.display("No current program in the guide.",temporary:true)
+                return
+            }
+            liveSleepEnd=end
+        } else {liveSleepEnd=nil}
+        captions.sleepAtEnd = minutes == -1
+        if captions.sleepAtEnd {nextPanel.isHidden=true}
         sleepTimer?.invalidate()
         sleepTimer = nil
         if minutes > 0 {
@@ -560,7 +626,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
 
     private func prompts(_ position:Int64,_ total:Int64,_ state:Int32) {
         guard ticket?.item.kind == "series", !switchingEpisode, showUpNext else{return}
-        let active = (state == 3 || state == 4) && !captions.menuVisible
+        let active = (state == 3 || state == 4) && !captions.menuVisible && !captions.sleepAtEnd
         let lift = captions.panel.isHidden ? 16 : max(16,captions.panel.frame.maxY - 36)
         promptBottom?.constant = -min(lift,max(16,screenView.bounds.height-136))
         guard active, !dismissed, !upcoming.isEmpty, total > 0 else {nextPanel.isHidden = true;return}
@@ -574,6 +640,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     @objc func advanceNow() {
         guard !switchingEpisode, !upcoming.isEmpty else{return}
         dismissed = false
+        if captions.sleepAtEnd {setSleepTimer(0)}
         playbackEnded()
     }
     @objc func cancelAutoplay() {
@@ -704,14 +771,14 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             b.widthAnchor.constraint(equalToConstant:24).isActive = true
             controls.addArrangedSubview(b)
         }
-        button(toggle,"pause.fill","Play or pause (Space)",#selector(togglePlay))
+        button(toggle,"pause.fill","Play or pause",#selector(togglePlay))
         if ticket?.item.kind == "series" {
             button(nextEpisode,"forward.end.fill","Next episode",#selector(advanceNow))
             nextEpisode.setAccessibilityLabel("Next episode")
         }
         if timeShift != nil {
-            button(rewindButton,"gobackward.15","Rewind 15 seconds (Left Arrow)",#selector(rewindLive))
-            button(forwardButton,"goforward.15","Fast-forward 15 seconds (Right Arrow)",#selector(forwardLive))
+            button(rewindButton,"gobackward.15","Rewind 15 seconds",#selector(rewindLive))
+            button(forwardButton,"goforward.15","Fast-forward 15 seconds",#selector(forwardLive))
             rewindButton.isEnabled=false
             forwardButton.isEnabled=false
         }
@@ -759,11 +826,18 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         captions.playbackRate = live ? nil : 1
         captions.changeRate = { [weak self] in self?.changeSpeed($0) }
         captions.setSleep = { [weak self] in self?.setSleepTimer($0) }
+        captions.endLabel=endLabel
+        captions.endAvailable={ [weak self] in
+            guard let self else{return false}
+            return !self.live || self.currentProgramEnd() != nil
+        }
+        captions.statistics={ [weak self] in await self?.stats() ?? PlaybackStats() }
         captions.install(in:content)
         captions.position={ [weak self] in
             if let p=self?.player,let v=VLC.shared{return Double(v.time(p))/1000}
             return self?.native?.currentTime().seconds ?? 0
         }
+        if !live, let item=ticket?.item {loadSubtitles(item,captions:captions)}
         button(pip,"pip.enter","Picture in Picture",#selector(togglePiP))
         button(NSButton(),"arrow.up.left.and.arrow.down.right","Full screen",#selector(expand))
         NSLayoutConstraint.activate([
@@ -786,29 +860,32 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             if now - self.lastUpdate >= 0.4 {
                 self.lastUpdate = now
                 self.checkpoint()
-                self.update()
+                if !self.closed {self.update()}
             } else if !self.controls.isHidden {
                 self.update()
             }
         }
         monitor = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { [weak self] event in
             guard let self, self.window?.isKeyWindow == true else {return event}
-            if event.keyCode==49 {
-                if !event.isARepeat{self.togglePlay()}
-                return nil
+            guard self.window?.attachedSheet == nil, let action=RelayShortcuts.match(event) else{return event}
+            switch action {
+            case "playPause": if !event.isARepeat {self.togglePlay()}
+            case "back","forward":
+                let direction: Double = action == "back" ? -1 : 1
+                if self.liveRange != nil {self.skipLive(direction * 15)}
+                else if !self.live {self.skipVideo(direction * 10)}
+                else {return event}
+            case "record":
+                guard self.live,self.record.isEnabled else{return event}
+                if !event.isARepeat {self.record.toggleRecording();self.mouseActivity()}
+            case "fullscreen": if !event.isARepeat {self.expand()}
+            case "pip": if !event.isARepeat {self.togglePiP()}
+            default:return event
             }
-            if event.keyCode == 123 || event.keyCode == 124 {
-                let direction: Double = event.keyCode == 123 ? -1 : 1
-                if self.liveRange != nil {
-                    self.skipLive(direction * 15)
-                } else if !self.live && event.modifierFlags.intersection([.command,.option,.control,.shift]).isEmpty {
-                    self.skipVideo(direction * 10)
-                } else { return event }
-                return nil
-            }
-            return event
+            return nil
         }
     }
+    var finishGrowing:(()->Void)?
     func useNative(_ local:URL?=nil) {
         let view = AVPlayerView()
         native = AVPlayer(url:local ?? url)
@@ -850,7 +927,17 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func playbackEnded() {
-        guard !closed, !switchingEpisode, let completed = ticket else { return }
+        guard !closed, !switchingEpisode else {return}
+        if captions.sleepAtEnd {
+            if let ticket {
+                if let next=upcoming.first {WatchHistory.shared.recommend(next,after:ticket)}
+                else {ticket.finish()}
+                self.ticket=nil
+            }
+            window?.close()
+            return
+        }
+        guard let completed = ticket else {return}
         if let next = upcoming.first {WatchHistory.shared.recommend(next,after:completed)}
         else {completed.finish()}
         guard !dismissed, var next = upcoming.popFirst(), let link = URL(string:next.url) else { return }
@@ -863,6 +950,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         seek.isEnabled = false
         pendingSeek = nil
         lastSample = nil
+        captions.online=nil
         if captions.language.isEmpty { captions.stop() } else { captions.didSeek() }
         releasePlayer { [weak self] in
             guard let self, !self.closed else { return }
@@ -876,6 +964,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             self.seek.doubleValue = 0
             self.prepareEpisode()
             self.startDirect()
+            if self.captions.language.isEmpty {loadSubtitles(next,captions:self.captions)}
         }
     }
 
@@ -932,6 +1021,14 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     }
 
     func checkpoint(closing:Bool=false) {
+        if !closing, !closed, let liveSleepEnd, guideDate() >= liveSleepEnd {
+            window?.close()
+            return
+        }
+        if !closing, ticket == nil, captions.sleepAtEnd, playing, let player, VLC.shared?.state(player)==6 {
+            playbackEnded()
+            return
+        }
         guard let ticket else{return}
         if closing, !switchingEpisode, ticket.item.kind == "series", let next = upcoming.first,
            !nextPanel.isHidden || silentDeadline != nil ||
@@ -942,7 +1039,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         if let p=player,let v=VLC.shared {
             let state=v.state(p)
             if state != 3 { lastPicture = nil; silentDeadline = nil }
-            if !closing, state == 3, !dismissed, !upcoming.isEmpty, reachedVideoEnd(v,p) {
+            if !closing, state == 3, (captions.sleepAtEnd || (!dismissed && !upcoming.isEmpty)), reachedVideoEnd(v,p) {
                 if !showUpNext { playbackEnded(); return }
                 let now = CACurrentMediaTime()
                 if let deadline = silentDeadline {
@@ -1001,7 +1098,9 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         if let p=player,let v=VLC.shared{
             state=v.state(p);total=v.length(p);actual=vlcPosition(max(v.time(p),0),playing:state == 3);canSeek=v.seekable(p) != 0
         }else if let native,let item=native.currentItem{
-            let duration=item.duration.seconds,position=native.currentTime().seconds
+            let available=item.seekableTimeRanges.last?.timeRangeValue.end.seconds
+            let duration=finishGrowing != nil && !item.duration.seconds.isFinite ? available ?? 0:item.duration.seconds
+            let position=native.currentTime().seconds
             total=duration.isFinite ? Int64(duration*1000):0
             actual=position.isFinite ? Int64(max(0,position)*1000):0
             state=item.status == .failed ? 7:item.status != .readyToPlay ? 1:native.rate==0 ? 4:3
@@ -1064,6 +1163,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             return
         }
         let end=range.end.seconds,start=range.start.seconds
+        if guideOrigin == nil {guideOrigin=Date().addingTimeInterval(-end)}
         // Decoded frames can lead AVPlayer’s last published seekable range.
         let position = max(start, displayedPosition(current.isFinite ? current : start))
         let offset=max(0,end-position)
@@ -1133,7 +1233,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             return
         }
         guard let p = player, let v = VLC.shared else {return}
-        if v.state(p) >= 5 { playMedia(url,title:window?.title ?? "",metadata:metadata,live:live,ticket:ticket.map{WatchTicket($0.source,$0.item)},upcoming:upcoming) }
+        if v.state(p) >= 5 { playMedia(url,title:window?.title ?? "",metadata:metadata,live:live,ticket:ticket.map{WatchTicket($0.source,$0.item)},upcoming:upcoming,programEnd:programEnd) }
         else { v.pause(p) }
     }
     @objc func expand() { window?.toggleFullScreen(nil) }
@@ -1199,6 +1299,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         if let monitor { NSEvent.removeMonitor(monitor) }
         releasePlayer {}
         if activeTV === self { activeTV = nil }
+        if growingPlayer === self { growingPlayer=nil; finishGrowing?(); finishGrowing=nil }
     }
 
     private func releasePlayer(_ completion: @escaping () -> Void) {

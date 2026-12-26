@@ -37,9 +37,17 @@ final class Recordings {
         init(_ e:Entry,_ callback:@escaping()->Void){entry=e;done=callback}
     }
     private var sessions=[String:Session]()
+    private var viewers=[String:LiveTimeShift]()
     var changed:(()->Void)?
     var notice:((String)->Void)?
     private func url(_ id:String,_ ext:String="mp4")->URL {folder.appendingPathComponent(id+"."+ext)}
+    var onSaved: ((String,URL,URL)->Void)?
+    var completedFiles: [(title:String,video:URL,metadata:URL)] {
+        index.compactMap { e in
+            guard sessions[e.id] == nil, bytes(e.id)>0 else{return nil}
+            return (e.title,url(e.id),url(e.id,"json"))
+        }
+    }
     private func bytes(_ id:String)->Int { (try? url(id).resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0 }
     private func save(_ entry:Entry)throws {
         try JSONEncoder().encode(entry).write(to:url(entry.id,"json"),options:.atomic)
@@ -75,6 +83,8 @@ final class Recordings {
     func handle(_ op:String,_ id:String,export:(MediaItem,URL)->Void){
         guard let e=index.first(where:{$0.id==id}) else{return}
         if op=="stopRecording"{stop(id);return}
+        if op=="playRecording",let session=sessions[id] {watch(session);return}
+        if op=="deleteRecording",viewers[id] != nil {notice?("Close the recording player first.");return}
         guard sessions[id]==nil else{notice?("Stop the recording first.");return}
         switch op{
         case "playRecording": playMedia(url(id),title:e.title,metadata:[:])
@@ -91,6 +101,68 @@ final class Recordings {
         default:break
         }
     }
+    private func watch(_ session:Session) {
+        let id=session.entry.id, clip=session.clip
+        guard viewers[id]==nil else {focusGrowingRecording();return}
+        let video=url(id)
+        let manifest=clip?.directory.appendingPathComponent("event.m3u8") ?? url(id,"m3u8")
+        if let clip {try? clip.startViewing()}
+        guard let text=try? String(contentsOf:manifest,encoding:.utf8),
+              text.components(separatedBy:"#EXTINF:").count>=4 else {
+            clip?.stopViewing()
+            notice?("The recording is starting. Try Play again in a few seconds.")
+            return
+        }
+        let server=LiveTimeShift()
+        viewers[id]=server
+        let buffered=clip?.directory
+        let finish:()->Void={ [weak self] in
+            guard let self else{return}
+            self.viewers.removeValue(forKey:id)?.stop()
+            clip?.stopViewing()
+            if self.sessions[id]==nil && clip==nil {try? FileManager.default.removeItem(at:manifest)}
+        }
+        server.serveRecording(resource:{ name in
+            if let buffered {
+                if name=="live.m3u8" {return try? Data(contentsOf:manifest)}
+                guard name.range(of:"^segment-[0-9]{9}\\.ts$",options:.regularExpression) != nil else{return nil}
+                return try? Data(contentsOf:buffered.appendingPathComponent(name))
+            }
+            return Self.fragment(name,manifest:manifest,video:video)
+        },ready:{ [weak self,weak server] local in
+            guard let self,let server,self.viewers[id]===server else{return}
+            guard let local else{finish();self.notice?("Recording playback failed.");return}
+            watchActiveRecording(local,title:session.entry.title,done:finish)
+        })
+    }
+
+    // Virtual segment names prevent a player from caching the changing
+    // Content-Length of an MP4 that is still being written.
+    private static func fragment(_ name:String,manifest:URL,video:URL)->Data? {
+        if name=="live.m3u8" {
+            guard let text=try? String(contentsOf:manifest,encoding:.utf8) else{return nil}
+            var lines=[String]()
+            for line in text.components(separatedBy:"\n") {
+                if line.hasPrefix("#EXT-X-MAP:") {
+                    guard let range=line.components(separatedBy:"BYTERANGE=\"").last?.split(separator:"\"").first else{return nil}
+                    lines.append("#EXT-X-MAP:URI=\"\(range).mp4\"")
+                } else if line.hasPrefix("#EXT-X-BYTERANGE:") {
+                    lines.append(String(line.dropFirst("#EXT-X-BYTERANGE:".count))+".m4s")
+                } else if line.hasPrefix("#") {
+                    lines.append(line)
+                    if line.hasPrefix("#EXT-X-PLAYLIST-TYPE:"){lines.append("#EXT-X-START:TIME-OFFSET=0,PRECISE=YES")}
+                }
+            }
+            return Data((lines.joined(separator:"\n")+"\n").utf8)
+        }
+        guard name.hasSuffix(".mp4") || name.hasSuffix(".m4s") else{return nil}
+        let parts=name.dropLast(4).split(separator:"@")
+        guard parts.count==2,let size=Int(parts[0]),(1...64_000_000).contains(size),
+              let offset=UInt64(parts[1]),let file=try? FileHandle(forReadingFrom:video) else{return nil}
+        defer {try? file.close()}
+        do {try file.seek(toOffset:offset);return try file.read(upToCount:size)} catch{return nil}
+    }
+
     func start(_ source:URL,title:String,metadata:[String:String],capture:(() throws -> BufferClip)? = nil,onStop:(() -> Void)? = nil,done:@escaping()->Void)->String?{
         let tool=MovieDownload(MediaItem(title:title,metadata:metadata),source,folder)
         guard let ffmpeg=tool.ffmpeg else{notice?("Install FFmpeg to record live TV.");return nil}
@@ -118,7 +190,16 @@ final class Recordings {
         args += ["-map","0:V:0","-map","0:a:0?","-sn","-dn","-map_metadata","-1",
                "-vf","scale=trunc(iw/2)*2:trunc(ih/2)*2","-pix_fmt","yuv420p","-c:v","libx264",
                "-preset","veryfast","-crf","19","-force_key_frames","expr:gte(t,n_forced*2)",
-               "-c:a","aac","-ar","48000","-b:a","384k","-movflags","+frag_keyframe+empty_moov+default_base_moof","-flush_packets","1",url(entry.id).path]
+               "-c:a","aac","-ar","48000","-b:a","384k"]
+        if capture == nil {
+            // One fragmented MP4 remains the finished file. The small EVENT
+            // index exposes committed fragments as the encoder writes them.
+            args += ["-f","hls","-hls_time","2","-hls_playlist_type","event",
+                     "-hls_flags","single_file+independent_segments","-hls_segment_type","fmp4",
+                     "-hls_segment_filename",url(entry.id).path,url(entry.id,"m3u8").path]
+        } else {
+            args += ["-movflags","+frag_keyframe+empty_moov+default_base_moof","-flush_packets","1",url(entry.id).path]
+        }
         process.arguments=["-progress","pipe:1","-nostats"] + args
         process.standardInput=session.input
         process.standardOutput = session.progress
@@ -163,6 +244,7 @@ final class Recordings {
         guard let session=sessions.removeValue(forKey:id) else{return}
         session.collectTimer?.invalidate()
         session.clip?.cleanup()
+        if viewers[id]==nil {try? FileManager.default.removeItem(at:url(id,"m3u8"))}
         session.progress.fileHandleForReading.readabilityHandler = nil
         if let n = index.firstIndex(where: { $0.id == id }) {
             index[n].duration = session.mediaSeconds
@@ -174,6 +256,8 @@ final class Recordings {
             index.removeAll{$0.id==id}
             notice?("No video recorded. The stream may have been too short or blocked a second connection.")
         }else{
+            if let entry=index.first(where:{$0.id == id}) {try? save(entry)}
+            onSaved?(session.entry.title,url(id),url(id,"json"))
             measure(id)
             if (!session.stopping || session.clip != nil) && session.task.terminationStatus != 0 {notice?("Recording interrupted. Check the saved portion in Home.")}
             else{notice?("Saved to Home › Recordings")}
@@ -262,7 +346,17 @@ final class RecordingSchedule {
         let title: String
         let start: Date
         let end: Date
+        var seriesID:String?
     }
+    private struct Series:Codable {
+        let id:String
+        let source:String
+        let channel:MediaItem
+        let title:String
+        var skipped=[Date]()
+    }
+    private var rules:[Series]
+    private let rulesKey="recordingSeries"
     private let defaults: UserDefaults
     private let key = "recordingSchedule"
     private var plans: [Plan]
@@ -277,6 +371,7 @@ final class RecordingSchedule {
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
+        rules = defaults.data(forKey:rulesKey).flatMap { try? JSONDecoder().decode([Series].self,from:$0) } ?? []
         plans = defaults.data(forKey:key).flatMap { try? JSONDecoder().decode([Plan].self, from:$0) } ?? []
     }
 
@@ -285,22 +380,30 @@ final class RecordingSchedule {
             ["id":plan.id, "source":plan.source, "channel":plan.channel.title,
              "channelID":plan.channel.channelID, "group":plan.channel.group,
              "title":plan.title, "start":plan.start.timeIntervalSince1970 * 1000,
-             "end":plan.end.timeIntervalSince1970 * 1000, "recording":running[plan.id] ?? ""]
+             "end":plan.end.timeIntervalSince1970 * 1000, "recording":running[plan.id] ?? "", "seriesID":plan.seriesID ?? ""]
         }
     }
 
+    var seriesRows:[[String:Any]] {
+        rules.map { rule in
+            ["id":rule.id,"source":rule.source,"title":rule.title,"channel":rule.channel.title,
+             "channelID":rule.channel.channelID,"group":rule.channel.group]
+        }
+    }
     func activate() {
+        for id in Set(rules.map(\.source)) { refreshSeries(id) }
         NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.didWakeNotification,object:nil,queue:.main) { [weak self] _ in self?.tick() }
         NotificationCenter.default.addObserver(forName:.NSSystemClockDidChange,object:nil,queue:.main) { [weak self] _ in self?.tick() }
         tick()
     }
 
     private func save() {
+        if let data = try? JSONEncoder().encode(rules) {defaults.set(data,forKey:rulesKey)}
         if let data = try? JSONEncoder().encode(plans) { defaults.set(data,forKey:key) }
         changed?()
     }
 
-    func add(_ playlist: Source, item: String, milliseconds: Double) {
+    func add(_ playlist: Source, item: String, milliseconds: Double, series:Bool = false) {
         let channel: MediaItem?
         if let catalog = playlist.catalog {
             channel = try? Catalog(catalog).item(item)
@@ -314,11 +417,27 @@ final class RecordingSchedule {
             notice?("This listing has changed or ended. Check the guide.")
             return
         }
+        let identity = MediaItem(id:channel.id,title:channel.title,group:channel.group,channelID:channel.channelID)
+        let title = Self.showTitle(program.title)
+        if series {
+            guard !title.isEmpty,title.lowercased() != "untitled" else{notice?("This listing has no show title.");return}
+            guard !rules.contains(where: {
+                $0.source==playlist.id && $0.channel.watchIdentity==identity.watchIdentity &&
+                $0.channel.group==identity.group && $0.title.caseInsensitiveCompare(title) == .orderedSame
+            }) else {notice?("Already recording this series");return}
+            rules.append(Series(id:UUID().uuidString,source:playlist.id,channel:identity,title:title))
+            notice?("Recording every airing of " + title + " on " + channel.title)
+            refreshSeries(playlist.id)
+            return
+        }
         guard !plans.contains(where: {
             $0.source == playlist.id && $0.channel.watchIdentity == channel.watchIdentity &&
             $0.channel.group == channel.group && $0.start == program.start
         }) else { notice?("Already scheduled"); return }
-        let identity = MediaItem(id:channel.id, title:channel.title, group:channel.group, channelID:channel.channelID)
+        for i in rules.indices where rules[i].source == playlist.id && rules[i].channel.watchIdentity == identity.watchIdentity &&
+            rules[i].channel.group == identity.group && rules[i].title.caseInsensitiveCompare(title) == .orderedSame {
+            rules[i].skipped.removeAll{$0==program.start}
+        }
         let plan = Plan(id:UUID().uuidString, source:playlist.id, channel:identity,
                         title:program.title, start:program.start, end:program.end)
         plans.append(plan)
@@ -328,27 +447,76 @@ final class RecordingSchedule {
         tick()
     }
 
+    static func showTitle(_ name:String)->String {
+        name.replacingOccurrences(of:#"(?i)\s+(?:[-–—:|]\s*)?(?:S\d{1,3}\s*E\d{1,4}|season\s+\d{1,3}\s*[,·:-]?\s*episode\s+\d{1,4})\b.*$"#,with:"",options:.regularExpression)
+            .split(whereSeparator:{$0.isWhitespace}).joined(separator:" ")
+    }
+
+    // Reconcile future airings whenever the provider sends a new guide.
+    // Preserve timers already running, and remember individual skipped slots.
+    func refreshSeries(_ id:String) {
+        guard rules.contains(where:{$0.source == id}),let playlist=source?(id) else{return}
+        let now=Date()
+        for i in rules.indices where rules[i].source==id {
+            rules[i].skipped.removeAll{$0 < now.addingTimeInterval(-86400)}
+            let rule=rules[i]
+            guard let channel=lookup(playlist,rule.channel) else{continue}
+            let guide=playlist.guide.schedule(for:channel)
+            guard !guide.isEmpty else{continue}
+            let skipped=Set(rule.skipped)
+            let matches=guide.filter{$0.end>now && $0.start<$0.end && !skipped.contains($0.start) &&
+                Self.showTitle($0.title).caseInsensitiveCompare(rule.title) == .orderedSame}
+            let times=Set(matches.map(\.start))
+            plans.removeAll{ $0.seriesID==rule.id && running[$0.id]==nil && !times.contains($0.start) }
+            for listing in matches {
+                let existing=plans.firstIndex{
+                    $0.source == id && $0.channel.watchIdentity==rule.channel.watchIdentity &&
+                    $0.channel.group==rule.channel.group && $0.start==listing.start
+                }
+                let old=existing.map{plans[$0]}
+                let plan=Plan(id:old?.id ?? UUID().uuidString,source:id,channel:rule.channel,
+                              title:listing.title,start:listing.start,end:listing.end,seriesID:rule.id)
+                if let existing {plans[existing]=plan} else {plans.append(plan)}
+            }
+        }
+        plans.sort{$0.start<$1.start}
+        save()
+        tick()
+    }
+
+    func cancelSeries(_ id:String) {
+        rules.removeAll{$0.id==id}
+        plans.removeAll{$0.seriesID==id && running[$0.id]==nil}
+        for i in plans.indices where plans[i].seriesID==id {plans[i].seriesID=nil}
+        save()
+        arm()
+    }
+
     func cancel(_ id: String) {
         guard let index = plans.firstIndex(where: { $0.id == id }) else { return }
-        plans.remove(at:index)
+        let plan=plans.remove(at:index)
+        if plan.end>Date(), let i=rules.firstIndex(where:{$0.id==plan.seriesID}) {
+            rules[i].skipped.append(plan.start)
+        }
         if let recording = running.removeValue(forKey:id) { Recordings.shared.stop(recording) }
         save()
         arm()
     }
 
     func removePlaylist(_ id: String) {
+        for rule in rules where rule.source==id {cancelSeries(rule.id)}
         for plan in plans where plan.source == id && running[plan.id] == nil { cancel(plan.id) }
+    }
+
+    private func lookup(_ playlist:Source,_ saved:MediaItem)->MediaItem? {
+        if let catalog=playlist.catalog {return try? Catalog(catalog).currentItem(for:saved)}
+        let matches=playlist.playlist.items.filter{$0.watchIdentity==saved.watchIdentity}
+        return matches.first{$0.id==saved.id} ?? matches.first{$0.group==saved.group} ?? matches.first
     }
 
     private func channelFor(_ plan: Plan) -> MediaItem? {
         guard let playlist = source?(plan.source) else { return nil }
-        let channel: MediaItem?
-        if let catalog = playlist.catalog {
-            channel = try? Catalog(catalog).currentItem(for:plan.channel)
-        } else {
-            let matches = playlist.playlist.items.filter { $0.watchIdentity == plan.channel.watchIdentity }
-            channel = matches.first { $0.id == plan.channel.id } ?? matches.first { $0.group == plan.channel.group } ?? matches.first
-        }
+        let channel=lookup(playlist,plan.channel)
         guard let channel, channel.kind == "live", let url = URL(string:channel.url),
               streamSchemes.contains(url.scheme?.lowercased() ?? ""),
               !url.isFileURL || playlist.url.hasPrefix("file:") else { return nil }

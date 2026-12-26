@@ -402,6 +402,21 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
     var jobs=[MovieDownload]()
     private var counts=[String:Int]()
     private lazy var watchlist = Watchlist(folder:root)
+    private lazy var cloud = RelayCloud(defaults:defaults)
+    private func backup(_ immediate:Bool=false) {
+        cloud.backup(watchlist.entries,sources:sources,immediate:immediate)
+        if immediate && cloud.enabled {
+            for item in Recordings.shared.completedFiles {cloud.copyRecording(item.title,item.video,item.metadata)}
+        }
+    }
+    private func sendPreferences(){
+        let groups=ChannelGroup.groups(current,defaults)
+        emit("personalState",["source":current,"groups":String(decoding:(try? encode(groups)) ?? Data(),as:UTF8.self),
+              "keys":RelayShortcuts.keys,"standard":RelayShortcuts.standard,"cloud":cloud.enabled,"cloudStatus":cloud.status,
+              "subtitles":defaults.bool(forKey:"subtitleAuto"),"language":defaults.string(forKey:"subtitleLanguage") ?? "en",
+              "hasSubtitleKey":defaults.bool(forKey:"subtitleConnected")])
+    }
+    var metadataClient:TMDB? {tmdb}
     private var tmdb:TMDB?
     private let librarySearch = LibrarySearch()
     private var peopleTask: Task<Void,Never>?
@@ -505,7 +520,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
     }
     lazy var schedule = RecordingSchedule(defaults:defaults)
     func sendRecordings(){
-        emit("recordingState",["items":Recordings.shared.items,"plans":schedule.rows])
+        emit("recordingState",["items":Recordings.shared.items,"plans":schedule.rows,"series":schedule.seriesRows])
     }
     func applicationWillTerminate(_ notification:Notification){saveCurrentPlayback()}
     func updateCounts(){
@@ -595,6 +610,8 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
         schedule.changed = { [weak self] in self?.sendRecordings() }
         schedule.notice = { [weak self] in self?.notice($0) }
         Recordings.shared.changed={ [weak self] in self?.sendRecordings() }
+        cloud.changed={ [weak self] _ in self?.sendPreferences() }
+        Recordings.shared.onSaved={ [weak self] title,video,metadata in self?.cloud.copyRecording(title,video,metadata) }
         Recordings.shared.notice={ [weak self] message in self?.notice(message) }
         tintLogo()
         let menu=NSMenu()
@@ -644,7 +661,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard let window else { return true }
-        if !window.isVisible { updater.check(automatic:true) }
+
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         restoreTMDB()
@@ -695,6 +712,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
     }
     func state(_ reload:Bool=true){
         if !sources.contains(where:{$0.id==current}) {current=sources.first?.id ?? ""}
+        sendPreferences()
         let list:[[String:Any]]=sources.map{ s in
             var row:[String:Any]=["id":s.id,"name":s.name,"direct":s.direct==true,"automaticGuide":s.epg.isEmpty && !s.guideLinks.isEmpty,"hasGuide":!s.guideLinks.isEmpty]
             if let updated=s.updated{row["updated"]=updated.timeIntervalSince1970*1000}
@@ -715,7 +733,11 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                     guard entry.hasPrefix("E:"),let values=try? JSONDecoder().decode([String].self,from:Data(entry.dropFirst(2).utf8)),let title=values.first else{return nil}
                     return "S:"+title
                 }
-                let params=filter.merging(["favorites":String(decoding:(try? encode(stars+showStars)) ?? Data(),as:UTF8.self)]){_,b in b}
+                var parameters=filter.merging(["favorites":String(decoding:(try? encode(stars+showStars)) ?? Data(),as:UTF8.self)]){_,b in b}
+                if let group=ChannelGroup.groups(key,defaults).first(where:{"::personal:"+$0.id==filter["group"]}) {
+                    parameters["members"]=String(decoding:(try? encode(group.channels.map(\.key))) ?? Data(),as:UTF8.self)
+                }else{parameters.removeValue(forKey:"members")}
+                let params=parameters
                 guideParams=params
                 let posterKey=s.catalog ?? s.id
                 let endpoint=SeriesPosters.endpoint(s.url)
@@ -781,6 +803,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                 } catch {if s.catalog != old {removeCatalog(s.catalog)};throw error}
                 if old != s.catalog {removeCatalog(old);posterCache[old ?? key]=nil;posterAttempts[old ?? key]=nil}
                 if let idx=sources.firstIndex(where:{$0.id==key}) {sources[idx]=s} else {sources.append(s)}
+                schedule.refreshSeries(key)
                 if select {current=key;filter=[:];emit("saved")}
                 if old != s.catalog{updateCounts()}
                 state(key==current);notice(s.name+" · "+message)
@@ -796,7 +819,32 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
         guard m.frameInfo.isMainFrame,let a=m.body as? [String:String],let op=a["op"] else{return}
         let key=a["id"] ?? current
         let src=sources.first{$0.id==key}
+        defer {
+            if ["view","hours","previewSetting","upNext","speed","accent","timeShift","favorite","removeSaved","watchlist","setGroups","shortcuts","subtitlePreferences","save","remove"].contains(op) {backup()}
+        }
         switch op {
+        case "setGroups":
+            guard src != nil,key==current,let json=a["json"],let list=ChannelGroup.parse(json),let bytes=try? encode(list) else{return}
+            defaults.set(bytes,forKey:"groups."+key)
+            sendPreferences()
+        case "shortcuts":
+            guard let text=a["json"],let keys=try? JSONDecoder().decode([String:String].self,from:Data(text.utf8)),
+                  Set(keys.keys)==Set(RelayShortcuts.standard.keys),Set(keys.values).count==keys.count,
+                  keys.values.allSatisfy({!$0.isEmpty && $0.count<=12}) else{return}
+            defaults.set(keys,forKey:"shortcuts")
+            sendPreferences()
+        case "cloudPreference":
+            defaults.set(a["enabled"]=="true",forKey:"relayCloud");sendPreferences();backup(true)
+        case "backupNow":backup(true)
+        case "openCloud":
+            if !NSWorkspace.shared.open(cloud.folder){notice("Enable iCloud Drive and run a backup first.")}
+        case "subtitlePreferences":
+            guard let lang=a["language"],lang.range(of:"^[a-z]{2}(-[a-z]{2})?$",options:.regularExpression) != nil else{return}
+            defaults.set(lang,forKey:"subtitleLanguage");defaults.set(a["enabled"]=="true",forKey:"subtitleAuto");sendPreferences()
+        case "subtitleWebsite":
+            NSWorkspace.shared.open(URL(string:"https://www.opensubtitles.com/en/consumers")!)
+        case "subtitleSetup":
+            SubtitleAccount.configure(window:window,defaults:defaults) { [weak self] message in self?.sendPreferences();self?.backup();self?.notice(message) }
         case "previewSetting":
             defaults.set(a["enabled"] == "true",forKey:"channelPreviews")
             stopPreview()
@@ -846,8 +894,9 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                         payload["page"] = page
                     } else {
                         guard let id = Int(a["person"] ?? ""), id > 0 else { return }
-                        let (actor, credits) = try await client.profile(id)
-                        let movies = try await self.librarySearch.results(library,query:actor.name,kind:"movie",metadata:credits)
+                        let (actor, credits, works) = try await client.profile(id)
+                        let movies = try await self.librarySearch.results(library,query:actor.name,kind:"",metadata:credits)
+                        payload["works"] = String(decoding:try encode(works),as:UTF8.self)
                         payload["actor"] = String(decoding:try encode(actor),as:UTF8.self)
                         payload["movies"] = String(decoding:try encode(movies),as:UTF8.self)
                     }
@@ -963,25 +1012,32 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                     guard self.tmdb === client else{return}
                     let json=result.flatMap {try? encode($0)}.map{String(decoding:$0,as:UTF8.self)} ?? ""
                     self.emit("tmdbReady",["token":token,"json":json])
+                    if let show=result, show.type=="tv",a["show"]=="true",
+                       let season=Int(a["season"] ?? ""), season>=0,
+                       let episodes=try? await client.episodes(show:show.id,season:season),
+                       self.tmdb === client,let payload=try? encode(episodes) {
+                        self.emit("seasonReady",["token":token,"json":String(decoding:payload,as:UTF8.self)])
+                    }
                 }
             }
             Task { @MainActor in
                 let text=await VODDescriptions.shared.description(for:item,source:s.url,show:a["show"]=="true")
                 self.emit("descriptionReady",["token":token,"text":text])
             }
-        case "scheduleRecording":
+        case "scheduleRecording","scheduleSeries":
             if let src, let item=a["item"], let start=Double(a["start"] ?? "") {
-                schedule.add(src,item:item,milliseconds:start)
+                schedule.add(src,item:item,milliseconds:start,series:op=="scheduleSeries")
             }
+        case "cancelSeries":
+            if let id=a["series"] {schedule.cancelSeries(id)}
         case "cancelSchedule":
             if let id=a["plan"] { schedule.cancel(id) }
         case "playRecording","exportRecording","stopRecording","deleteRecording":
             Recordings.shared.handle(op,a["recording"] ?? "",export:beginDownload)
         case "recordings":sendRecordings()
-        case "checkUpdates": updater.check(automatic:false)
-        case "installUpdate": updater.install()
+        case "checkUpdates","installUpdate": notice("Updates are disabled for this local beta.")
         case "ready":
-            updater.check(automatic:true)
+            // This local beta stays on the beta build until explicitly replaced.
             emit("setWindowLayout",["compact":windowGrip?.compact ?? false])
             sendHistory();sendRecordings()
             if started {state();return}
@@ -993,7 +1049,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             for file in (try? fm.contentsOfDirectory(at:root,includingPropertiesForKeys:nil)) ?? [] where file.pathExtension=="json" {
                 do {sources.append(try dec.decode(Source.self,from:Data(contentsOf:file)))} catch {notice("A saved playlist could not be read.")}
             }
-            sources.sort{$0.name<$1.name};schedule.activate();state();updateCounts();automatic(true)
+            sources.sort{$0.name<$1.name};schedule.activate();state();updateCounts();automatic(true);backup(true)
             Timer.scheduledTimer(withTimeInterval:60,repeats:true){_ in self.automatic(false)}
         case "choose":current=key;state()
         case "view": defaults.set(a["value"]=="list" ? "list":"grid",forKey:"guideView");state(false)
@@ -1137,8 +1193,11 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                     }
                     if i.kind=="series",let poster=self.posterCache[s.catalog ?? key]?.cover(for:i){i.seriesPoster=poster}
                     if i.kind=="live",i.logo.isEmpty{i.logo=s.guide.logo(for:i)}
+                    let channel=i
                     if op=="download"{self.beginDownload(i,u)}
-                    else{playMedia(u,title:i.title,metadata:i.metadata,live:i.kind=="live",ticket:WatchTicket(key,i,restart:a["restart"]=="true"),upcoming:upcoming)}
+                    else{playMedia(u,title:i.title,metadata:i.metadata,live:i.kind=="live",ticket:WatchTicket(key,i,restart:a["restart"]=="true"),upcoming:upcoming,programEnd:{ [weak owner=self] date in
+                        owner?.sources.first(where:{$0.id==key})?.guide.schedule(for:channel).first(where:{$0.start<=date && date<$0.end})?.end
+                    })}
                 }
             }
         default:break

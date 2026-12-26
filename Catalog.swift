@@ -165,6 +165,18 @@ final class Catalog {
         var clause=" FROM entries WHERE kind=?",args=[kind]
         let title="lower(trim(json_extract(payload,'$.title')))"
         let movie=title+" || '|' || coalesce(json_extract(payload,'$.metadata.year'),'')"
+        if kind=="live", group.hasPrefix("::personal:"),let members=params["members"] {
+            result.group=group
+            let identity="'L:' || "+title+" || '|' || json_extract(payload,'$.channelID')"
+            let matches=" FROM entries AS e JOIN json_each(?) AS m ON ("+identity+")=m.value WHERE kind='live' GROUP BY m.key"
+            let ids="SELECT min(e.rowid) AS pos, cast(m.key as integer) AS rank"+matches
+            let n=try rows("SELECT count(*) FROM ("+ids+")",[members])
+            _=try n.next();result.count=Int(n.text()) ?? 0
+            result.offset=min(max(0,Int(params["offset"] ?? "") ?? 0),max(0,result.count-1)/result.limit*result.limit)
+            let r=try rows("SELECT payload FROM ("+ids+") x JOIN entries e ON e.rowid=x.pos ORDER BY x.rank LIMIT ? OFFSET ?",[members,String(result.limit),String(result.offset)])
+            while try r.next(){result.items.append(try r.item())}
+            return result
+        }
         if group=="::stars" {
             let identity=kind=="series" ? "'S:' || lower(trim(series))" : kind=="movie" ? "'M:' || "+movie : "'L:' || "+title+" || '|' || json_extract(payload,'$.channelID')"
             clause+=" AND ("+identity+") IN (SELECT value FROM json_each(?))"

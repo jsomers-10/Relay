@@ -40,6 +40,43 @@ final class LiveTimeShift {
         func hash(into hasher:inout Hasher){hasher.combine(ObjectIdentifier(self))}
     }
 
+    // In-progress recordings reuse the local HLS responder, without
+    // opening a second provider stream or starting another transcoder.
+    private let access=UUID().uuidString
+    private var recordingResource: ((String)->Data?)?
+    func serveRecording(resource:@escaping(String)->Data?, ready:@escaping(URL?)->Void) {
+        recordingResource=resource
+        do {try listen(ready)} catch {ready(nil)}
+    }
+
+    private func listen(_ ready:((URL?)->Void)?=nil) throws {
+        let parameters=NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host:"127.0.0.1",port:.any)
+        let server=try NWListener(using:parameters)
+        listener=server
+        server.stateUpdateHandler={ [weak self] state in
+            DispatchQueue.main.async {
+                guard let self,!self.stopped else{return}
+                switch state {
+                case .ready:
+                    self.port=self.listener?.port
+                    if let port=self.port {ready?(URL(string:"http://127.0.0.1:\(port.rawValue)/\(self.access)/live.m3u8"))}
+                case .failed:ready?(nil)
+                default:break
+                }
+
+            }
+        }
+        server.newConnectionHandler={ [weak self] socket in
+            guard let self else{socket.cancel();return}
+            let connection=Connection(socket)
+            self.connections.insert(connection)
+            socket.start(queue:self.queue)
+            self.read(connection,Data())
+        }
+        server.start(queue:queue)
+    }
+
     func start(_ source:URL, metadata:[String:String], minutes:Int, completion:@escaping(URL?)->Void) -> Bool {
         guard minutes > 0, Self.durations.contains(minutes) else { return false }
         // A zero-length HLS list would retain every segment indefinitely.
@@ -49,24 +86,7 @@ final class LiveTimeShift {
         guard let ffmpeg=tool.ffmpeg else{return false}
         do {
             try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
-            let parameters=NWParameters.tcp
-            parameters.requiredLocalEndpoint = .hostPort(host:"127.0.0.1",port:.any)
-            let server=try NWListener(using:parameters)
-            listener=server
-            server.stateUpdateHandler={ [weak self] state in
-                DispatchQueue.main.async {
-                    if case .ready=state{self?.port=self?.listener?.port}
-
-                }
-            }
-            server.newConnectionHandler={ [weak self] socket in
-                guard let self else{socket.cancel();return}
-                let connection=Connection(socket)
-                self.connections.insert(connection)
-                socket.start(queue:self.queue)
-                self.read(connection,Data())
-            }
-            server.start(queue:queue)
+            try listen()
             process.executableURL=ffmpeg
             var arguments=["-hide_banner","-nostdin","-loglevel","error","-fflags","+genpts+discardcorrupt"]
             if source.isFileURL {arguments += ["-re"]}
@@ -155,12 +175,20 @@ final class LiveTimeShift {
         let lines=request.components(separatedBy:"\r\n")
         let words=lines.first?.split(separator:" ") ?? []
         guard words.count>=2,words[0]=="GET" || words[0]=="HEAD" else{send(connection,"405 Method Not Allowed",Data());return}
-        let name=String(words[1].dropFirst())
-        guard name=="live.m3u8" || name.range(of:"^segment-[0-9]{9}\\.ts$",options:.regularExpression) != nil,
-              let bytes=try? Data(contentsOf:directory.appendingPathComponent(name)) else {
-            send(connection,"404 Not Found",Data());return
+        let path=String(words[1].dropFirst())
+        let name:String, content:Data?
+        if let recordingResource, path.hasPrefix(access+"/") {
+            name=String(path.dropFirst(access.count+1))
+            content=recordingResource(name)
+        } else {
+            name=path
+            guard recordingResource==nil, name=="live.m3u8" || name.range(of:"^segment-[0-9]{9}\\.ts$",options:.regularExpression) != nil else {
+                send(connection,"404 Not Found",Data());return
+            }
+            content=try? Data(contentsOf:directory.appendingPathComponent(name))
         }
-        let mime=name.hasSuffix(".ts") ? "video/mp2t":"application/vnd.apple.mpegurl"
+        guard let bytes=content else{send(connection,"404 Not Found",Data());return}
+        let mime=name.hasSuffix(".ts") ? "video/mp2t":name.hasSuffix(".m3u8") ? "application/vnd.apple.mpegurl":"video/mp4"
         var body=bytes
         var status="200 OK"
         var headers="Content-Type: \(mime)\r\nCache-Control: no-store\r\nAccept-Ranges: bytes\r\n"
@@ -225,6 +253,7 @@ final class BufferClip {
             bytes += (try? link.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0
             next += 1
         }
+        try? publish()
     }
 
     func finish() throws -> URL {
@@ -245,5 +274,38 @@ final class BufferClip {
         return manifest
     }
 
-    func cleanup() { try? FileManager.default.removeItem(at:directory) }
+    private var viewing=false
+    private var finished=false
+    private var publishedCount=0
+    func startViewing() throws {
+        viewing=true
+        try publish()
+    }
+    func stopViewing(){
+        viewing=false
+        if finished {cleanup()}
+    }
+    // Expose only the portion following Record, not the whole time-shift window.
+    private func publish() throws {
+        guard viewing else{return}
+        let duration=Double(LiveTimeShift.segmentSeconds)
+        let count=min(next-firstSegment,Int((offset+elapsed)/duration))
+        guard count>publishedCount || length != nil else{return}
+        let skip=Int(offset/duration)
+        var lines=["#EXTM3U","#EXT-X-VERSION:6","#EXT-X-TARGETDURATION:\(LiveTimeShift.segmentSeconds)",
+                   "#EXT-X-PLAYLIST-TYPE:EVENT","#EXT-X-START:TIME-OFFSET=\(offset-Double(skip)*duration),PRECISE=YES"]
+        if count>skip {
+            for index in (firstSegment+skip)..<(firstSegment+count) {
+                lines.append("#EXTINF:\(duration),")
+                lines.append(String(format:"segment-%09d.ts",index))
+            }
+        }
+        if length != nil {lines.append("#EXT-X-ENDLIST")}
+        try (lines.joined(separator:"\n")+"\n").write(to:directory.appendingPathComponent("event.m3u8"),atomically:true,encoding:.utf8)
+        publishedCount=count
+    }
+    func cleanup() {
+        finished=true
+        if !viewing {try? FileManager.default.removeItem(at:directory)}
+    }
 }

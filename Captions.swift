@@ -151,6 +151,8 @@ final class RelayCaptions:NSObject {
     var timer:Timer?,clear:Timer?
     var speech:Task<Void,Never>?
     var generation=0
+    var subtitleTask:Task<Void,Never>?
+    var online:([CaptionCue],String)?
     var cues=[CaptionCue]()
     var language=""
     var languages=["en-US"]
@@ -158,6 +160,11 @@ final class RelayCaptions:NSObject {
     var fileName=""
     var playbackRate: Float?
     var sleepUntil: Date?
+    var sleepAtEnd=false
+    var endLabel="End of video"
+    var endAvailable:(()->Bool)?
+    var statistics:(() async -> PlaybackStats)?
+    private var statsTask:Task<Void,Never>?
     var changeRate: ((Float)->Void)?
     var setSleep: ((Int)->Void)?
     func install(in view:NSView,native:Bool=false){
@@ -209,12 +216,13 @@ final class RelayCaptions:NSObject {
         if temporary{clear=Timer.scheduledTimer(withTimeInterval:5,repeats:false){[weak self] _ in self?.display("")}}
     }
     func icon(){
-        let on = !cues.isEmpty || speech != nil || sleepUntil != nil
+        let on = !cues.isEmpty || speech != nil || sleepUntil != nil || sleepAtEnd
         button.image=NSImage(systemSymbolName:"gearshape",accessibilityDescription:"Player settings")
         button.contentTintColor=on ? playerAccent:.white
     }
     func stop(){
         dismiss()
+        subtitleTask?.cancel();subtitleTask=nil
         generation+=1;speech?.cancel();speech=nil;timer?.invalidate();timer=nil
         cues=[];language="";fileName="";display("");icon()
     }
@@ -223,6 +231,7 @@ final class RelayCaptions:NSObject {
     var menuVisible:Bool{sheet != nil}
     func dismiss(){
         if let monitor=dismissMonitor{NSEvent.removeMonitor(monitor);dismissMonitor=nil}
+        statsTask?.cancel();statsTask=nil
         sheet?.removeFromSuperview();sheet=nil
     }
     @objc func menu(){
@@ -232,12 +241,16 @@ final class RelayCaptions:NSObject {
     private func showMenu(_ page:String){
         guard let host=panel.superview else{return}
         let scroll=NSScrollView()
-        scroll.drawsBackground=false;scroll.hasVerticalScroller=true
+        let backing=NSColor(calibratedRed:0.085,green:0.105,blue:0.14,alpha:1)
+        scroll.drawsBackground=true;scroll.backgroundColor=backing
+        scroll.contentView.drawsBackground=true;scroll.contentView.backgroundColor=backing
+        scroll.hasVerticalScroller=true
         scroll.scrollerStyle = .overlay;scroll.wantsLayer=true
-        scroll.layer?.backgroundColor=NSColor(calibratedRed:0.105,green:0.13,blue:0.17,alpha:0.99).cgColor
+        scroll.layer?.backgroundColor=backing.cgColor
         scroll.layer?.cornerRadius=11;scroll.layer?.masksToBounds=true
         scroll.layer?.borderWidth=1;scroll.layer?.borderColor=NSColor.white.withAlphaComponent(0.17).cgColor
         let stack=NSStackView()
+        stack.wantsLayer=true;stack.layer?.backgroundColor=backing.cgColor
         stack.orientation = .vertical;stack.spacing=2;stack.alignment = .leading
         stack.edgeInsets=NSEdgeInsets(top:8,left:8,bottom:8,right:8)
         func option(_ name:String,_ key:String,_ selected:Bool){
@@ -259,23 +272,56 @@ final class RelayCaptions:NSObject {
             option("Subtitles   ·   "+subtitle,"subtitles",false)
             if let playbackRate { option("Playback speed   ·   "+rateLabel(playbackRate),"speed",false) }
             let remaining = sleepUntil.map { "\(max(1,Int(ceil($0.timeIntervalSinceNow/60)))) min left" } ?? "Off"
-            option("Sleep timer   ·   "+remaining,"timer",false)
+            option("Sleep timer   ·   "+(sleepAtEnd ? endLabel:remaining),"timer",false)
+            option("Playback statistics","statistics",false)
         } else {
             option("‹   Player settings","main",false)
             switch page {
+            case "statistics":
+                var values=[NSTextField]()
+                for name in ["Resolution","Bitrate","Video codec","Audio codec","Frame rate","Dropped frames"] {
+                    let label=NSTextField(labelWithString:name), value=NSTextField(labelWithString:"—")
+                    label.font = .systemFont(ofSize:13)
+                    label.textColor = NSColor.white.withAlphaComponent(0.72)
+                    value.font = .monospacedDigitSystemFont(ofSize:13,weight:.medium)
+                    value.textColor = .white
+                    value.alignment = .right
+                    let row=NSStackView(views:[label,NSView(),value])
+                    row.orientation = .horizontal
+                    row.edgeInsets=NSEdgeInsets(top:0,left:12,bottom:0,right:12)
+                    row.widthAnchor.constraint(equalToConstant:288).isActive=true
+                    row.heightAnchor.constraint(equalToConstant:32).isActive=true
+                    stack.addArrangedSubview(row)
+                    values.append(value)
+                }
+                statsTask=Task { @MainActor [weak self] in
+                    while !Task.isCancelled {
+                        guard let sample=await self?.statistics?(), !Task.isCancelled else{return}
+                        for (field,value) in zip(values,sample.values){field.stringValue=value}
+                        try? await Task.sleep(nanoseconds:1_000_000_000)
+                    }
+                }
             case "speed":
                 for step in 2...8 {
                     let rate = Float(step)/4
                     option(rateLabel(rate),"rate-\(step)",rate == playbackRate)
                 }
             case "timer":
-                option("Off","sleep-0",sleepUntil == nil)
+                option("Off","sleep-0",sleepUntil == nil && !sleepAtEnd)
+                if endAvailable?() == true || sleepAtEnd {
+                    option(endLabel,"sleep--1",sleepAtEnd)
+                } else {
+                    option(endLabel+"   ·   No guide","unavailable",false)
+                    (stack.arrangedSubviews.last as? NSButton)?.isEnabled=false
+                }
                 for minutes in [5,10,15,30,45,60,90,120] {
                     option("\(minutes) minutes","sleep-\(minutes)",false)
                 }
             default:
                 option("Captions off","off",speech==nil && cues.isEmpty)
-                option(fileName.isEmpty ? "Open SRT or WebVTT…":fileName,"file",!fileName.isEmpty)
+                if let online {option(online.1,"online",fileName==online.1)}
+                let local = !fileName.isEmpty && fileName != online?.1
+                option(local ? fileName:"Open SRT or WebVTT…","file",local)
                 if #available(macOS 26,*) {
                     let heading=NSTextField(labelWithString:"   Auto captions")
                     heading.textColor = .secondaryLabelColor;heading.font = .systemFont(ofSize:12,weight:.semibold)
@@ -309,10 +355,11 @@ final class RelayCaptions:NSObject {
     @objc private func chooseCaption(_ sender:NSButton){
         guard let key=sender.identifier?.rawValue else{return}
         dismiss()
-        if ["main","subtitles","speed","timer"].contains(key) {showMenu(key);return}
+        if ["main","subtitles","speed","timer","statistics"].contains(key) {showMenu(key);return}
         if key.hasPrefix("rate-"),let step=Float(key.dropFirst(5)) {changeRate?(step/4);return}
         if key.hasPrefix("sleep-"),let minutes=Int(key.dropFirst(6)) {setSleep?(minutes);return}
         if key=="off"{stop()}
+        else if key=="online"{selectOnline()}
         else if key=="file"{openFile()}
         else{beginSpeech(key,afterSeek:false)}
     }
@@ -357,7 +404,13 @@ final class RelayCaptions:NSObject {
         }
         let parsed=CaptionCue.parse(string)
         guard !parsed.isEmpty else{display("No timed captions found.",temporary:true);return}
-        stop();cues=parsed;fileName=url.lastPathComponent;icon()
+        applyCues(parsed,name:url.lastPathComponent)
+    }
+    func selectOnline(){
+        if let online {applyCues(online.0,name:online.1)}
+    }
+    private func applyCues(_ parsed:[CaptionCue],name:String){
+        stop();cues=parsed;fileName=name;icon()
         tick()
         timer=Timer.scheduledTimer(withTimeInterval:0.1,repeats:true){[weak self] _ in self?.tick()}
     }
