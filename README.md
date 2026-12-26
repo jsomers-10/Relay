@@ -1,25 +1,29 @@
 # Relay
 
-## 3.0.0 Beta 5
+## 3.0.0 Beta 6
 
 Quit the stable app with **⌘Q** before opening **Relay Beta**. Both copies use the same local library, Keychain and recording schedules. Stop active recordings and downloads before switching. Automatic updates are disabled for this local beta.
 
-- **Settings → General → IPTV-org channel matching** is on by default for channel names. **IPTV-org channel logos** is off by default. Turn it on to use directory logos for matched channels. Relay uses a bundled [IPTV-org directory](https://github.com/iptv-org/api) to match live channels by ID, feed, name, aliases and country. It keeps the playlist name if the match is ambiguous and falls back to the original logo when a directory logo is unavailable. The directory ships with the app. Logo hosts receive requests as images are displayed. Relay caches downloaded logos on this Mac.
+- **Guide** · Use the arrow keys to browse channels and programs. Return opens a program and Escape returns to the listing. Switching tabs keeps your place in each playlist during the session. Choose **Now** to jump back to the current broadcast.
+- **Live player** · With time-shifting enabled, the blue line shows the available buffer. Hover or drag to preview the target time and delay. Choose **Go live** to catch up.
+- **TV shows** · Play the first episode, resume a partially watched episode or continue with the next one from the show details.
+- **Saving** · Favorites stay in the current playlist. Watchlist spans playlists. After adding a title, open the collection or choose **Undo**.
+- **Settings → Live TV → IPTV-org channel matching** is on by default for channel names. **IPTV-org channel logos** is off by default. Turn it on to use directory logos for matched channels. Relay uses a bundled [IPTV-org directory](https://github.com/iptv-org/api) to match live channels by ID, feed, name, aliases and country. It keeps the playlist name if the match is ambiguous and falls back to the original logo when a directory logo is unavailable. The directory ships with the app. Logo hosts receive requests as images are displayed. Relay caches downloaded logos on this Mac.
 - **Change a channel match** by right-clicking the channel and choosing **Change match**, or open **Details → Channel match**. Search by name or ID and select a station or regional feed. **Use playlist** keeps the original branding for that channel. **Automatic** clears the correction. The global switch preserves corrections for when you turn it back on. Matching leaves stream URLs, favorites and XMLTV guide identifiers unchanged.
 - **Live TV** · Right-click a channel or use the group button beside the group picker. Create a group, add the selected channel and use the arrows to reorder groups or their members.
 - **Program details → Record series** · Record matching airings on that channel, including reruns. Relay checks new guide entries after each EPG refresh. Manage the series or skip individual airings in **Home → Recordings**. Select Play after the first few recording segments are ready to watch without stopping capture.
 - **Movies and TV shows** · Details use your selected artwork source, genres, named episodes and cast and crew credits when available. Select a person for a biography, filmography and matches in your playlists.
 - **Player settings** · Playback statistics show resolution, bitrate, video and audio codecs, frame rate and dropped frames. A dash indicates an unavailable measurement. The sleep timer can stop at the end of a movie, episode or current guide program. Delayed live playback uses the time-shifted position.
-- **Settings → Keyboard shortcuts** · Click a binding and press a new combination. Escape cancels. The default recording shortcut is **R** in a live player.
-- **Settings → iCloud Drive** · Finished video copies go to **Relay/Recordings** by year. Settings, favorites, Watchlist and personal groups go to **Relay/Backups/Latest** and **Relay/Backups/Daily**. Local originals stay on the Mac. These JSON snapshots exclude playlist URLs and credentials. They are tied to the original playlist identifiers. Turning off backups leaves previous copies in place.
+- **Settings → Playback → Keyboard shortcuts** · Click a binding and press a new combination. Escape cancels. The default recording shortcut is **R** in a live player.
+- **Settings → Playback → iCloud Drive** · Finished video copies go to **Relay/Recordings** by year. Settings, favorites, Watchlist and personal groups go to **Relay/Backups/Latest** and **Relay/Backups/Daily**. Local originals stay on the Mac. These JSON snapshots exclude playlist URLs and credentials. They are tied to the original playlist identifiers. Turning off backups leaves previous copies in place.
 
-Open Relay.app and choose **Add playlist**. Enter a name and a link or browse for a local file. Leave the guide override blank to use automatic detection. You can supply your own XMLTV or XMLTV.gz link or file instead. The optional Public TV.m3u sample contains three free broadcaster links. To use it, choose Browse beside the M3U field, select the file, and leave the XMLTV field blank.
+Open Relay.app and choose **Add playlist**. Enter a name and a link or browse for a local file. Leave the guide override blank to use automatic detection. You can supply your own XMLTV or XMLTV.gz link or file instead. The optional Public TV.m3u sample contains three free broadcaster links. To use it, choose Browse beside **URL or local file**, select the file, and leave **TV guide** blank.
 
 ## Search all playlists
 
-Press **⌘K** or click the magnifying glass in the header. Type a title or channel name, then select a result. Relay matches accents and common spelling mistakes, groups episodes by show and lists the playlist for each match.
+Press **⌘K** or click the magnifying glass in the header. Type a title or channel name, then select a result. Return opens the first result from the search field or the focused result when navigating with the arrow keys. Choose **Results** from the title details to return to the same search. Relay matches accents and common spelling mistakes, groups episodes by show and lists the playlist for each match.
 
-With TMDB connected, **All** and **People** automatically send search text to TMDB after a brief pause to suggest people with portraits. To search credits, genres or years, submit the query in **All**. You can combine a name or genre with a year. This sends the query to TMDB and matches the results to movies and shows in your playlists. General credit searches cover the first three people returned. Genre and year searches cover up to three pages of popular titles per media type. Matching by title and year can miss alternate names or confuse remakes when a playlist omits the year.
+With TMDB connected, **All** and **People** automatically send search text to TMDB after a brief pause to suggest people with portraits. To search credits, genres or years, choose **Search TMDB** in **All**. You can combine a name or genre with a year. This sends the query to TMDB and matches the results to movies and shows in your playlists. General credit searches cover the first three people returned. Genre and year searches cover up to three pages of popular titles per media type. Matching by title and year can miss alternate names or confuse remakes when a playlist omits the year.
 
 Choose **People** and start typing a name to see more matches. Select a person to see their portrait, biography and movie roles matched to your playlists. Click a movie to open it or choose **← People** to return to the list.
 
@@ -41,9 +45,9 @@ Each channel uses a separate connection. Check your provider’s simultaneous st
 
 ## TMDB
 
-Choose **Settings → General → TMDB → Connect** and enter your own [TMDB API Read Access Token or v3 API key](https://www.themoviedb.org/settings/api). Relay verifies it and saves it in macOS Keychain. Relay retrieves the key at launch, even if its preferences were reset. Updating or reinstalling the app leaves the login Keychain item in place. On the first upgrade from an older version, macOS may ask **RelayKeychain** to access the existing TMDB item. Choose **Always Allow** for that item to remember the decision. Choosing **Allow** grants access once. If access was denied or your keychain was locked, open **Settings → General → TMDB → Reconnect TMDB** after unlocking it. You don’t need a new TMDB key. Only **Disconnect** removes the saved item. Watchlist works without TMDB.
+Choose **Settings → Library → TMDB → Connect** and enter your own [TMDB API Read Access Token or v3 API key](https://www.themoviedb.org/settings/api). Relay verifies it and saves it in macOS Keychain. Relay retrieves the key at launch, even if its preferences were reset. Updating or reinstalling the app leaves the login Keychain item in place. On the first upgrade from an older version, macOS may ask **RelayKeychain** to access the existing TMDB item. Choose **Always Allow** for that item to remember the decision. Choosing **Allow** grants access once. If access was denied or your keychain was locked, open **Settings → Library → TMDB → Reconnect TMDB** after unlocking it. You don’t need a new TMDB key. Only **Disconnect** removes the saved item. Watchlist works without TMDB.
 
-With **Settings → General → TMDB artwork** on (the default), Relay sends visible movie and show titles, years or IDs to TMDB while browsing. Missing matches and disconnected accounts show placeholders. Turn this off to use playlist artwork. Live channel logos are unchanged.
+With **Settings → Library → TMDB artwork** on (the default), Relay sends visible movie and show titles, years or IDs to TMDB while browsing. Missing matches and disconnected accounts show placeholders. Turn this off to use playlist artwork. Live channel logos are unchanged.
 
 When connected, opening a movie, show or episode looks up its poster, overview, rating, genres, runtime and cast where available. When TMDB supplies a trailer, click **Trailer** to open YouTube or Vimeo in your browser. Select the TMDB rating to open the corresponding title on TMDB. Relay sends the title or TMDB ID and relevant year, season and episode numbers. Results are cached in memory. If a match is ambiguous or unavailable, Relay keeps the playlist details. See the [TMDB API usage and attribution requirements](https://developer.themoviedb.org/docs/faq).
 
@@ -55,7 +59,7 @@ Relay opens on **Home**. Use **Live TV**, **Movies** or **TV shows** to browse t
 
 - **Picture in Picture** is beside full screen. It keeps the current stream playing in a floating window across desktops and full-screen Spaces. Only the red close button appears in the floating window. Drag the video to move it, resize from an edge, or select **Return to player** to restore your window.
 - **Next episode** sits beside Play when another episode is available. It also works in Picture in Picture.
-- **Up Next** shows the next episode during the final 15 seconds. Press play on the preview to start it immediately or × to cancel autoplay for this episode. If the picture freezes near the end, Relay checks the remaining audio for silence before starting a five-second countdown. Choose **Settings → General → Up Next preview → Hide** to keep autoplay without the preview or extra countdown.
+- **Up Next** shows the next episode during the final 15 seconds. Press play on the preview to start it immediately or × to cancel autoplay for this episode. If the picture freezes near the end, Relay checks the remaining audio for silence before starting a five-second countdown. Choose **Settings → Playback → Up Next preview → Hide** to keep autoplay without the preview or extra countdown.
 - During a movie or episode, press **Left Arrow** to rewind 10 seconds or **Right Arrow** to skip ahead 10 seconds. These shortcuts also work while paused.
 - When an episode ends, Relay plays the next available episode from the beginning in the same window. At the end of a season, it continues with the first available episode of the next season. Closing the player stops autoplay.
 - **Continue watching** shows unfinished movies and one card per series across your playlists. Each show displays the season and episode you watched most recently. Open the series to resume any other unfinished episode. Additional titles appear in rows below. Click a title to resume or the circular arrow to start over. Relay saves progress locally about every five seconds and when the player closes. Resume requires a stream that supports seeking. When you close the player during Up Next, the next episode appears here, even across seasons.
@@ -66,7 +70,7 @@ Relay opens on **Home**. Use **Live TV**, **Movies** or **TV shows** to browse t
 
 The timeline spans the program at your playback position. The white marker shows where you are. The blue section shows the available buffer inside that program. Dragging outside it stops at the nearest available point. Choose **Live** to return to the broadcast. During gaps in the guide, the bar spans the available buffer.
 
-In **Settings → General → Live TV time-shifting**, choose **Off** for direct playback or a buffer of 5, 15, 30, 60, 90 or 120 minutes. The default is two hours. Relay remembers your choice and applies it when you next open a channel. With time-shifting enabled, FFmpeg builds a temporary buffer. Allow a few seconds for the initial buffer. Pause and resume with the play button or Space. Drag the timeline or use the 15-second rewind and forward buttons (Left and Right Arrow). Click **Live** to resume near the live broadcast. The delay indicator shows how far behind live you are. Changing channels or closing the player clears the buffer. FFmpeg must be installed and sufficient temporary disk space must be available. If the buffer cannot start, Relay falls back to direct playback.
+In **Settings → Live TV → Live TV time-shifting**, choose **Off** for direct playback or a buffer of 5, 15, 30, 60, 90 or 120 minutes. The default is two hours. Relay remembers your choice and applies it when you next open a channel. With time-shifting enabled, FFmpeg builds a temporary buffer. Allow a few seconds for the initial buffer. Pause and resume with the play button or Space. Drag the timeline or use the 15-second rewind and forward buttons (Left and Right Arrow). Click **Live** to resume near the live broadcast. The delay indicator shows how far behind live you are. Changing channels or closing the player clears the buffer. FFmpeg must be installed and sufficient temporary disk space must be available. If the buffer cannot start, Relay falls back to direct playback.
 
 ## Recording live TV
 
@@ -80,24 +84,24 @@ Open **Home → Recordings** to play, stop, export or delete a recording. **Save
 
 ## Settings
 
-- **General → Accent color** changes the header logo, running Dock icon and interface accents. Pick a swatch, choose a custom color or enter a six-digit hex value. Reset restores the original blue. The dark background stays fixed. Relay lightens very dark accents for legible text.
-- **Playlists** lists each source, entry count and available refresh dates. Select **Edit**, **Source**, **Update playlist** or **Reload EPG** on the relevant row. Confirming **Delete** removes that playlist's local index, guide, favorites and playback history. Original files and recordings stay on disk.
+- **Appearance → Accent color** changes the header logo, running Dock icon and interface accents. Pick a swatch, choose a custom color or enter a six-digit hex value. Reset restores the original blue. The dark background stays fixed. Relay lightens very dark accents for legible text.
+- **Playlists** lists each source, entry count and available refresh dates. Select **Edit**, **Source**, **Update playlist** or **Reload guide** on the relevant row. Confirming **Delete** removes that playlist's local index, guide, favorites and playback history. Original files and recordings stay on disk.
 
 ## Browsing
 
-Choose **Settings → General → Live TV layout** to switch between Guide and List. Relay remembers the last choice on this Mac.
+Choose **Settings → Live TV → Live TV layout** to switch between Guide and List. Relay remembers the last choice on this Mac.
 
 Use **⌘K** or the magnifying glass next to Downloads to search all playlists. In a library dropdown, type the start of a name or navigate with the arrow keys. Escape closes the dropdown.
 
-## Playback settings in Relay 3.0.0 Beta 5
+## Playback settings in Relay 3.0.0 Beta 6
 
 Open the gear just left of Picture in Picture. Choose a playback speed from 0.5× to 2× for movies, episodes and recordings. The sleep timer stops playback after 5 to 120 minutes and continues across automatic episode changes. Select Off to cancel it.
 
-In Guide or List, hover over a channel to preview it in the artwork area. The muted video appears after the first frame loads. It uses a separate stream without time-shifting. If your provider limits simultaneous streams, turn off **Settings → General → Channel previews**.
+In Guide or List, hover over a channel to preview it in the artwork area. The muted video appears after the first frame loads. It uses a separate stream without time-shifting. If your provider limits simultaneous streams, turn off **Settings → Live TV → Channel previews**.
 
 ## Captions
 
-Use **Settings → General → Captions** to preview and save the font, size, text color, background color and opacity. The default is white on 75% opaque black. Reopen a VLC video to apply changes. Image subtitles and embedded styling can override these preferences.
+Use **Settings → Playback → Captions** to preview and save the font, size, text color, background color and opacity. The default is white on 75% opaque black. Reopen a VLC video to apply changes. Image subtitles and embedded styling can override these preferences.
 
 Relay shows **English** for live CC1 and hides the other numbered CC services. Movie and episode tracks use their language names when available.
 
@@ -111,7 +115,7 @@ Open the gear to the left of Picture in Picture and choose **Subtitles**. Choose
 - Use the star on the live channel panel, a movie or show poster, or an episode’s details. Choose **Favorites** in the channel or group dropdown of the same section. Favorites are saved separately for each playlist. Star an entire show to see all seasons in Favorites, or star individual episodes to see only those episodes under the show. Removing the show star leaves any separately saved episodes in place.
 - **All groups** lists one movie per title and year and one show per title, ignoring capitalization. The shelf hides group names. Episodes with the same season and episode number appear once. Where multiple streams share the same title and year, the first matching entry represents them. Use a specific group to choose another version.
 - Open a movie or episode and select **Download MP4**. The download arrow in the top bar shows this session’s transfers. Cancel a running transfer, reveal a saved MP4 in Finder, or open **Downloads/Relay** to see files from earlier sessions. Identical filenames get numbered copies. Keep Relay open until the transfer finishes.
-- **Settings → General → Movie and episode downloads** defaults to **Playback speed**. Relay uses FFmpeg to read one remote title at roughly its running time, then creates the MP4 locally with AAC. Keep Relay open through conversion. Progress shows media time and a percentage when duration is available. Network buffering, seeks and HLS segments can cause bursts. Providers may still identify downloads. If a file needs seeking on a server that cannot seek, choose **Fast** and retry.
+- **Settings → Library → Movie and episode downloads** defaults to **Playback speed**. Relay uses FFmpeg to read one remote title at roughly its running time, then creates the MP4 locally with AAC. Keep Relay open through conversion. Progress shows media time and a percentage when duration is available. Network buffering, seeks and HLS segments can cause bursts. Providers may still identify downloads. If a file needs seeking on a server that cannot seek, choose **Fast** and retry.
 - In **Fast** mode, for direct files, Relay shows bytes received and transfer speed. When the server reports a total size, Relay can also show progress and estimated time remaining. Large files can use two simultaneous requests when the server supports byte ranges. Relay checks each range and can fall back to a single transfer.
 - In **Fast** mode Relay keeps compatible MP4 files intact, including surround sound, after checking video and audio playback in macOS. Sources without an audio track fail this check. Conversions require FFmpeg from Homebrew, /usr/local/bin or the installed ClipGrab app. Converted files use H.264 when video conversion is needed and 48 kHz AAC audio. Conversion omits embedded subtitles and chapter metadata. Allow space for both files and grant Downloads folder access if prompted. Use content you have permission to save. Protected streams and sources that block downloads may fail.
 - During playback, Relay keeps the display awake and prevents the idle screen saver, including in Picture in Picture and Multiview. Pausing, finishing or closing playback restores normal idle behavior.
@@ -119,7 +123,7 @@ Open the gear to the left of Picture in Picture and choose **Subtitles**. Choose
 
 ## Automatic guides and TV show posters
 
-Relay uses your manual guide override first, followed by any guide links in the playlist header. For compatible HTTPS Xtream playlists with a get.php address, it automatically requests the provider guide if neither is set. This works with existing playlists on launch, scheduled refreshes and **Reload EPG**. Leave **Guide override** blank to use the built-in guide. Listings depend on the provider and the available channel IDs. When possible the guide starts on a channel with a current program.
+Relay uses your manual guide override first, followed by any guide links in the playlist header. For compatible HTTPS Xtream playlists with a get.php address, it automatically requests the provider guide if neither is set. This works with existing playlists on launch, scheduled refreshes and **Reload guide**. Leave **Guide override** blank to use the built-in guide. Listings depend on the provider and the available channel IDs. When possible the guide starts on a channel with a current program.
 
 On compatible HTTPS playlists, opening **TV shows** retrieves the provider’s series catalog from the same server. Relay matches posters by title and uses available year information for disambiguation. The show shelf and season selector use the same poster. Episode details keep their own images. An unresolved provider match displays the show’s initials when there is no explicit series artwork. The poster index is cached locally. Regular M3U playlists can supply a series-poster or series-cover field.
 
@@ -132,7 +136,7 @@ On compatible HTTPS playlists, opening **TV shows** retrieves the provider’s s
 
 ## Watching
 
-- Choose a playlist in the top bar. Use the plus button for another playlist. Use **Settings → Playlists** to edit names and links or delete the saved copy. **Update playlist** downloads both the playlist and its guide. **Reload EPG** downloads only listings.
+- Choose a playlist in the top bar. Choose **Settings → Playlists → Add playlist** for another playlist. Use **Settings → Playlists** to edit names and links or delete the saved copy. **Update playlist** downloads both the playlist and its guide. **Reload guide** downloads only listings.
 - **Live TV** shows a continuous 168-hour schedule starting at the most recent half hour. At 4:43 PM it runs from 4:30 PM through 4:30 PM seven days later. Scroll across midnight, use the arrows or jump to a date with the menu. **Now** returns to the current time. Select a program to see its description. **Watch live** plays the current stream even when you select a future listing. Double-click a channel to play directly.
 - **List** shows the selected channel’s schedule for the same rolling week, grouped by date. Times use the Mac’s local time zone. Listings depend on matching channel IDs or names and provider coverage. When available, Relay caches an extra day to keep the window filled between refreshes. The last day can be partial. Missing end times use the next start or a 30-minute estimate.
 - **Settings** offers launch refresh or intervals of 2 through 24 hours. Interval checks run while Relay is open and on launch if overdue. The default is launch refresh. A manual reload is always available.

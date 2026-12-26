@@ -111,6 +111,7 @@ struct StationPreferences:Equatable {
         copy.stationChoice=override
         guard let id=override ?? db.match(item),let row=db.stations[id] else{return copy}
         copy.stationID=id
+        copy.stationRegion=row[1]
         copy.playlistTitle=item.title
         copy.title=row[0]
         if logosEnabled {

@@ -216,6 +216,24 @@ private final class PlaybackSlider: NSSlider {
     var available: ClosedRange<Double>? {
         didSet { if oldValue != available { needsDisplay = true } }
     }
+    var preview: ((Double?) -> Void)?
+    private var hoverArea:NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea {removeTrackingArea(hoverArea)}
+        guard live else{return}
+        let area=NSTrackingArea(rect:.zero,options:[.inVisibleRect,.activeInKeyWindow,.mouseEnteredAndExited,.mouseMoved],owner:self)
+        addTrackingArea(area)
+        hoverArea=area
+    }
+    override func mouseMoved(with event:NSEvent) {
+        guard live,!dragging,track.width>0 else{return}
+        let fraction=(convert(event.locationInWindow,from:nil).x-track.minX)/track.width
+        preview?(clamped(min(1,max(0,fraction))*maxValue))
+    }
+    override func mouseExited(with event:NSEvent) {
+        if !dragging {preview?(nil)}
+    }
     private var track: NSRect {
         NSRect(x:6, y:bounds.midY-2, width:max(0,bounds.width-12), height:4)
     }
@@ -271,6 +289,7 @@ private final class PlaybackSlider: NSSlider {
             current = next
         }
         dragging = false
+        preview?(nil)
         commit?()
     }
 }
@@ -406,6 +425,34 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     let record=LiveRecordButton()
     var timeShift:LiveTimeShift?
     private let liveButton=NSButton()
+    private let timePreview=NSTextField(labelWithString:"")
+    private var timelineStart:Date?
+    private var hasProgram=false
+    private lazy var guideClock:DateFormatter = {
+        let formatter=DateFormatter()
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
+    private func showTimePreview(_ value:Double?) {
+        guard let value,seek.isEnabled,let start=timelineStart else {
+            timePreview.isHidden=true
+            return
+        }
+        let end=start.addingTimeInterval(seek.maxValue/1000)
+        let target=start.addingTimeInterval(value/1000)
+        let edge=liveRange?.end.seconds ?? native?.currentItem?.duration.seconds
+        let seconds=edge.map{$0-sliderStart-value/1000} ?? Date().timeIntervalSince(target)
+        let delay=seconds.isFinite ? max(0,seconds):0
+        let offset=delay<=1 ? "Live":"−"+clock(Int64(delay*1000))
+        let span=guideClock.string(from:start)+" – "+guideClock.string(from:end)
+        let short=DateFormatter.localizedString(from:target,dateStyle:.none,timeStyle:.medium)+"  "+offset
+        timePreview.stringValue=hasProgram ? "  "+span+"   ·   "+short+"  ":"  "+short+"  "
+        if hasProgram && timePreview.intrinsicContentSize.width > seek.bounds.width {
+            timePreview.stringValue=span+"\n"+short
+        }
+        timePreview.isHidden=false
+    }
     private let rewindButton=NSButton()
     private let forwardButton=NSButton()
     private var liveRange:CMTimeRange?
@@ -485,6 +532,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         }
         apply(controls)
         apply(seek)
+        if alpha==0 {timePreview.isHidden=true}
         for type in [NSWindow.ButtonType.closeButton,.miniaturizeButton,.zoomButton]{
             guard let light=window?.standardWindowButton(type) else {continue}
             if normalWindow != nil && type != .closeButton {
@@ -971,6 +1019,24 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         seek.maxValue=1
         seek.translatesAutoresizingMaskIntoConstraints=false
         content.addSubview(seek)
+        if live {
+            timePreview.font = .monospacedDigitSystemFont(ofSize:12,weight:.medium)
+            timePreview.textColor = .white
+            timePreview.drawsBackground=true
+            timePreview.backgroundColor=NSColor.black.withAlphaComponent(0.9)
+            timePreview.alignment = .center
+            timePreview.maximumNumberOfLines=2
+            timePreview.isHidden=true
+            timePreview.translatesAutoresizingMaskIntoConstraints=false
+            content.addSubview(timePreview)
+            NSLayoutConstraint.activate([
+                timePreview.centerXAnchor.constraint(equalTo:seek.centerXAnchor),
+                timePreview.bottomAnchor.constraint(equalTo:controls.topAnchor,constant:-4),
+                timePreview.widthAnchor.constraint(lessThanOrEqualTo:seek.widthAnchor),
+                timePreview.heightAnchor.constraint(greaterThanOrEqualToConstant:24)
+            ])
+            seek.preview={ [weak self] value in self?.showTimePreview(value) }
+        }
         button(NSButton(),"speaker.wave.2.fill","Mute or unmute",#selector(mute))
         volume.maxValue = 100
         volume.doubleValue = 80
@@ -980,6 +1046,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         controls.addArrangedSubview(volume)
         if timeShift != nil {
             liveButton.title="Live"
+            liveButton.widthAnchor.constraint(equalToConstant:52).isActive=true
             liveButton.isBordered=false
             liveButton.font = .systemFont(ofSize:12,weight:.semibold)
             liveButton.target=self
@@ -1326,11 +1393,17 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     private func updateTimeline(buffer:ClosedRange<Double>?,position:Double,date:Date) {
         let bounds:ClosedRange<Double>
         if let show=programAt?(date),show.start<=date,date<show.end {
+            timelineStart=show.start
+            hasProgram=true
             let start=position-show.start.distance(to:date)
             bounds=start...(start+show.start.distance(to:show.end))
         } else if let buffer {
+            timelineStart=date.addingTimeInterval(buffer.lowerBound-position)
+            hasProgram=false
             bounds=buffer
         } else {
+            timelineStart=nil
+            timePreview.isHidden=true
             seek.available=nil
             seek.isEnabled=false
             seek.maxValue=1
@@ -1376,13 +1449,17 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             date=guideOrigin?.addingTimeInterval(position) ?? Date()
         }
         updateTimeline(buffer:start...max(start,end-1),position:position,date:date)
-        liveButton.isEnabled=true
+        let atEdge=offset<=7 && !paused
+        liveButton.title=atEdge ? "Live":"Go live"
+        liveButton.isEnabled = !atEdge
+        liveButton.toolTip=atEdge ? "Watching live":"Jump to live broadcast"
+        liveButton.setAccessibilityLabel(liveButton.title)
         rewindButton.isEnabled=true;forwardButton.isEnabled=true
         liveButton.contentTintColor=offset<=7 && !paused ? playerAccent : .secondaryLabelColor
         let seconds=Int(offset)
         let delay=seconds>=3600 ? String(format:"%d:%02d:%02d",seconds/3600,seconds/60%60,seconds%60) : String(format:"%d:%02d",seconds/60,seconds%60)
-        status.stringValue = timeShift?.isRunning == false ? "Broadcast ended":offset<=7 && !paused ? "Live":"−"+delay
-        if record.recording != nil{status.stringValue+=" · REC"}
+        status.stringValue = timeShift?.isRunning == false ? "Broadcast ended":atEdge ? "":"−"+delay
+        if record.recording != nil{status.stringValue += status.stringValue.isEmpty ? "REC":" · REC"}
     }
     private func rangeFlat(_ range:CMTimeRange?)->CMTimeRange?{
         guard let range,range.start.seconds.isFinite,range.duration.seconds.isFinite,range.duration.seconds>=1 else{return nil}
@@ -1459,6 +1536,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         if live {
             guard seek.isEnabled,seek.available != nil else{return}
             seek.doubleValue=seek.clamped(seek.doubleValue)
+            if seek.dragging {showTimePreview(seek.doubleValue)}
             let target=sliderStart+seek.doubleValue/1000
             if let range=liveRange {
                 if seek.dragging {

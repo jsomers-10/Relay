@@ -10,7 +10,7 @@ struct MediaItem: Identifiable, Codable, Hashable {
     var id = UUID().uuidString
     var title = "", url = "", group = "", logo = "", cover = "", description = "", channelID = ""
     var seriesPoster:String?
-    var playlistTitle:String?, stationID:String?, stationChoice:String?
+    var playlistTitle:String?, stationID:String?, stationChoice:String?, stationRegion:String?
     var kind = "live", show = ""
     var season = 1, episode = 0
     var metadata = [String:String]()

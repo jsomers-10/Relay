@@ -10,6 +10,7 @@ struct Source: Codable {
     var catalog:String?,direct:Bool?
     var updated: Date?
     var synced: Date?
+    var guideError:String?
     var playlist = PlaylistData()
     var guide = TVGuide()
     var guideLinks:[String] {
@@ -88,6 +89,7 @@ func importSource(_ s:inout Source,progress:@escaping(Int)->Void) async throws {
     let raw=s.url
     let address=streamAddress(String(raw.prefix{$0 != "|"}))
     guard let url=URL(string:address),let scheme=url.scheme?.lowercased(),streamSchemes.contains(scheme) else{throw Failure("Enter a playlist link, file or supported stream URL.")}
+    if ["http","https"].contains(scheme),url.host?.isEmpty != false {throw Failure("Enter a link with a server name.")}
     let direct=s.direct==true || raw.contains("|") || !["http","https","file"].contains(scheme) || address != String(raw.prefix{$0 != "|"}) || ["ts","mp4","mkv","mov","aac","mp3","webm","mpd","flac","m4v"].contains(url.pathExtension.lowercased())
     if direct {
         var item=MediaItem(title:s.name,url:url.absoluteString)
@@ -134,6 +136,7 @@ func refresh(_ source:Source, playlist:Bool,progress:@escaping(Int)->Void) async
         try await importSource(&s,progress:progress)
         s.updated=Date()
     }
+    s.guideError=nil
     let feeds=s.guideLinks
     if feeds.isEmpty {
         s.guide=TVGuide(); s.synced=nil
@@ -165,6 +168,7 @@ func refresh(_ source:Source, playlist:Bool,progress:@escaping(Int)->Void) async
         return (s,playlist ? "Playlist and guide updated" : "Guide updated")
     } catch {
         if !playlist { throw error }
+        s.guideError=error.localizedDescription
         return (s,"Playlist updated. Guide unavailable. "+error.localizedDescription)
     }
 }
@@ -742,6 +746,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
         sendPreferences()
         let list:[[String:Any]]=sources.map{ s in
             var row:[String:Any]=["id":s.id,"name":s.name,"direct":s.direct==true,"automaticGuide":s.epg.isEmpty && !s.guideLinks.isEmpty,"hasGuide":!s.guideLinks.isEmpty]
+            if let error=s.guideError {row["guideError"]=error}
             if let updated=s.updated{row["updated"]=updated.timeIntervalSince1970*1000}
             if let synced=s.synced{row["synced"]=synced.timeIntervalSince1970*1000}
             if let key=s.catalog{row["count"]=counts[key]}else{row["count"]=s.playlist.items.count}
@@ -814,7 +819,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             } else {showing="";filter=[:];emit("library")}
         }
     }
-    func update(_ source:Source,_ playlist:Bool,_ select:Bool=false){
+    func update(_ source:Source,_ playlist:Bool,_ select:Bool=false,formToken:String=""){
         let key=source.id
         guard busy.insert(key).inserted else {return}
         retry[key]=Date();state(false)
@@ -833,10 +838,28 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                 if old != s.catalog {removeCatalog(old);posterCache[old ?? key]=nil;posterAttempts[old ?? key]=nil}
                 if let idx=sources.firstIndex(where:{$0.id==key}) {sources[idx]=s} else {sources.append(s)}
                 schedule.refreshSeries(key)
-                if select {current=key;filter=[:];emit("saved")}
+                if select {
+                    current=key
+                    filter=[:]
+                    if let error=s.guideError {
+                        self.emit("importError",["token":formToken,"field":"epg","savedID":key,"message":"Playlist saved. TV guide unavailable. "+error])
+                    } else {
+                        emit("saved",["token":formToken])
+                    }
+                }
                 if old != s.catalog{updateCounts()}
-                state(key==current);notice(s.name+" · "+message)
-            } catch {notice(source.name+" · "+error.localizedDescription)}
+                state(key==current)
+                if !select || s.guideError==nil {notice(s.name+" · "+message)}
+            } catch {
+                if select {
+                    emit("importError",["token":formToken,"field":"url","message":error.localizedDescription])
+                } else {
+                    if !playlist,let index=sources.firstIndex(where:{$0.id==key}) {
+                        sources[index].guideError=error.localizedDescription
+                    }
+                    notice(source.name+" · "+error.localizedDescription)
+                }
+            }
         }
     }
     func automatic(_ opening:Bool){
@@ -1031,7 +1054,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             guard let value=a["value"],value.first=="#",value.count==7,value.dropFirst().allSatisfy({$0.isHexDigit}) else{return}
             defaults.set(value,forKey:"relayAccent");tintLogo()
         case "editSource":
-            if let s=src{emit("editSource",["id":s.id,"url":s.url,"epg":s.epg,"name":s.name,"direct":s.direct==true])}
+            if let s=src{emit("editSource",["guide":a["guide"] ?? "","id":s.id,"url":s.url,"epg":s.epg,"name":s.name,"direct":s.direct==true])}
         case "tmdbConnect":restoreTMDB(connect:true)
         case "tmdbSetup":
             NSWorkspace.shared.open(URL(string:"https://www.themoviedb.org/settings/api")!)
@@ -1053,7 +1076,11 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             guard var item,["series","movie"].contains(item.kind) else {notice("This title is unavailable.");return}
             if item.kind == "series",let cover=posterCache[source.catalog ?? key]?.cover(for:item){item.seriesPoster=cover}
             let entry=WatchlistEntry(source:key,key:identity,item:item)
-            do {try watchlist.set(entry,enabled:a["enabled"]=="true");sendWatchlist()}
+            do {
+                try watchlist.set(entry,enabled:a["enabled"]=="true")
+                sendWatchlist()
+                if a["feedback"]=="true" {emit("watchSaved",a)}
+            }
             catch {notice("Couldn’t save your Watchlist.")}
         case "removeSaved":
             do {try watchlist.replace(watchlist.entries.filter{$0.id != a["entry"]});sendWatchlist()}
@@ -1120,7 +1147,11 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             }
             sources.sort{$0.name<$1.name};schedule.activate();state();updateCounts();automatic(true);backup(true)
             Timer.scheduledTimer(withTimeInterval:60,repeats:true){_ in self.automatic(false)}
-        case "choose":current=key;state()
+        case "choose":
+            guard src != nil else{return}
+            current=key
+            if a["kind"] != nil {showing=key;filter=a}
+            state()
         case "view": defaults.set(a["value"]=="list" ? "list":"grid",forKey:"guideView");state(false)
         case "upNext":
             showUpNext = a["value"] != "hide"
@@ -1140,7 +1171,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                 s.id=old.id
                 if old.url==s.url && old.epg==s.epg {s.guide=old.guide;s.synced=old.synced}
             }
-            update(s,true,true)
+            update(s,true,true,formToken:a["token"] ?? "")
         case "remove":
             if let s=src,!busy.contains(key) {
                 do {try fm.removeItem(at:path(key)); removeCatalog(s.catalog);posterCache[s.catalog ?? key]=nil;posterAttempts[s.catalog ?? key]=nil;try? fm.removeItem(at:root.appendingPathComponent(key+".posters")); defaults.removeObject(forKey:"stars."+s.id);defaults.set(branding.choices.filter{!$0.key.hasPrefix(s.id+"|")},forKey:"stationChoices");sources.removeAll{$0.id==s.id};WatchHistory.shared.removeSource(key);try? watchlist.replace(watchlist.entries.filter{$0.source != key});schedule.removePlaylist(key);state();emit("saved")} catch {notice(error.localizedDescription)}
