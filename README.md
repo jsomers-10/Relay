@@ -1,9 +1,11 @@
 # Relay
 
-## 3.0.0 Beta 3
+## 3.0.0 Beta 4
 
 Quit the stable app with **⌘Q** before opening **Relay Beta**. Both copies use the same local library, Keychain and recording schedules. Stop active recordings and downloads before switching. Automatic updates are disabled for this local beta.
 
+- **Settings → General → IPTV-org channel names and logos** is on by default. Relay uses a bundled [IPTV-org directory](https://github.com/iptv-org/api) to match live channels by ID, feed, name, aliases and country. It keeps the playlist name if the match is ambiguous and falls back to the original logo when a directory logo is unavailable. The directory ships with the app. Logo hosts receive requests as images are displayed. Relay caches downloaded logos on this Mac.
+- **Change a channel match** by right-clicking the channel and choosing **Change match**, or open **Details → Channel match**. Search by name or ID and select a station or regional feed. **Use playlist** keeps the original branding for that channel. **Automatic** clears the correction. The global switch preserves corrections for when you turn it back on. Matching leaves stream URLs, favorites and XMLTV guide identifiers unchanged.
 - **Live TV** · Right-click a channel or use the group button beside the group picker. Create a group, add the selected channel and use the arrows to reorder groups or their members.
 - **Program details → Record series** · Record matching airings on that channel, including reruns. Relay checks new guide entries after each EPG refresh. Manage the series or skip individual airings in **Home → Recordings**. Select Play after the first few recording segments are ready to watch without stopping capture.
 - **Movies and TV shows** · Details use your selected artwork source, genres, named episodes and cast and crew credits when available. Select a person for a biography, filmography and matches in your playlists.
@@ -85,7 +87,7 @@ Choose **Settings → General → Live TV layout** to switch between Guide and L
 
 Use **⌘K** or the magnifying glass next to Downloads to search all playlists. In a library dropdown, type the start of a name or navigate with the arrow keys. Escape closes the dropdown.
 
-## Playback settings in Relay 3.0.0 Beta 3
+## Playback settings in Relay 3.0.0 Beta 4
 
 Open the gear just left of Picture in Picture. Choose a playback speed from 0.5× to 2× for movies, episodes and recordings. The sleep timer stops playback after 5 to 120 minutes and continues across automatic episode changes. Select Off to cancel it.
 
@@ -183,3 +185,7 @@ The new matching pass prefers exact IDs and names, then handles quality suffixes
 The desktop player uses a dark graphite background, a cool blue time line and fixed channel labels. A visual review led to left-aligned program text that stays visible as blocks scroll, quieter times, consistent row spacing and a shorter first-run prompt. Artwork comes from the playlist and guide. No image prompts were used.
 
 The time marker draws on [Hulu’s Live Guide](https://techcrunch.com/2019/08/28/hulu-debuts-an-expanded-live-tv-guide-on-web-apple-tv-and-roku/). The channel filters and single-channel schedule draw on the [Xfinity X1 guide](https://www.xfinity.com/support/articles/x1-guide-index). See inspection.md for the TiviMate evidence and limitations.
+
+### Updating the bundled directory
+
+Download channels.json, feeds.json and logos.json from [IPTV-org](https://iptv-org.github.io/api/) into one folder. From the project root, run `python3 StationDirectory.py /path/to/folder` before building. The checked-in Stations.json is sufficient for offline builds. Station logos belong to their respective owners.

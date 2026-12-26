@@ -17,14 +17,14 @@ final class ChannelPane:NSView {
     private(set) var audible = false
 
     init(_ item:MediaItem,source:String) {
-        self.item = item
+        self.item = StationPreferences(.standard).display(item,source)
         ticket = WatchTicket(source,item)
         super.init(frame:.zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor(calibratedWhite:0.09,alpha:1).cgColor
         video.wantsLayer = true
         video.layer?.backgroundColor = NSColor.black.cgColor
-        setAccessibilityLabel(item.title)
+        setAccessibilityLabel(self.item.title)
         status.alignment = .center
         status.textColor = .secondaryLabelColor
         status.font = .systemFont(ofSize:13)

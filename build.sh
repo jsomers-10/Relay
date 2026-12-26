@@ -31,7 +31,7 @@ if [[ "$local_signer" == true || -n "$identity" ]]; then
 fi
 mkdir -p "$target/MacOS" "$target/Resources"
 cp Info.plist "$target/"
-cp index.html Relay.icns "$target/Resources/"
+cp Stations.json index.html Relay.icns "$target/Resources/"
 flags=(-swift-version 5 -module-cache-path cache -O)
 if [[ "$local_signer" == true ]]; then
     # Keychain can distinguish different code hashes even under the same
@@ -58,7 +58,7 @@ if [[ "$local_signer" == true ]]; then
     install -m 755 "$helper" "$target/Helpers/RelayKeychain"
     flags+=(-D RELAY_PINNED_KEYCHAIN)
 fi
-swiftc "${flags[@]}" Keychain.swift main.swift Personal.swift PlaybackStats.swift Parser.swift Catalog.swift Search.swift Posters.swift Transfer.swift Downloads.swift Captions.swift History.swift Recordings.swift Descriptions.swift TimeShift.swift Playback.swift SpatialAudio.swift Multiview.swift ChannelPreview.swift TMDB.swift Watchlist.swift Updates.swift -o "$target/MacOS/Relay"
+swiftc "${flags[@]}" Keychain.swift main.swift Stations.swift Personal.swift PlaybackStats.swift Parser.swift Catalog.swift Search.swift Posters.swift Transfer.swift Downloads.swift Captions.swift History.swift Recordings.swift Descriptions.swift TimeShift.swift Playback.swift SpatialAudio.swift Multiview.swift ChannelPreview.swift TMDB.swift Watchlist.swift Updates.swift -o "$target/MacOS/Relay"
 if [[ "$local_signer" == true ]]; then
     requirement="identifier \"$bundle_id\" and certificate leaf = H\"$identity\""
     codesign --force --sign "$identity" --timestamp=none -r="designated => $requirement" "$target/.."

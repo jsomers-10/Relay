@@ -411,7 +411,14 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
     }
     private func sendPreferences(){
         let groups=ChannelGroup.groups(current,defaults)
-        emit("personalState",["source":current,"groups":String(decoding:(try? encode(groups)) ?? Data(),as:UTF8.self),
+        let prefs=branding
+        var labels=[String:String]()
+        for member in groups.flatMap({$0.channels}) {
+            let channelID=String(member.key.dropFirst(member.title.trimmingCharacters(in:.whitespacesAndNewlines).count+3))
+            let item=MediaItem(title:member.title,channelID:channelID)
+            labels[member.key]=prefs.display(item,current).title
+        }
+        emit("personalState",["source":current,"stationLabels":labels,"groups":String(decoding:(try? encode(groups)) ?? Data(),as:UTF8.self),
               "keys":RelayShortcuts.keys,"standard":RelayShortcuts.standard,"cloud":cloud.enabled,"cloudStatus":cloud.status,
               "captionStyle":CaptionStyle.read(defaults).json,"captionDefaults":CaptionStyle().json])
     }
@@ -513,12 +520,32 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             }
         }
     }
+    private var branding:StationPreferences {StationPreferences(defaults)}
+    private var stationLookup:Task<Void,Never>?
     func sendHistory(){
-        emit("historyState",["items":WatchHistory.shared.rows])
+        let prefs=branding
+        var rows=WatchHistory.shared.rows
+        for n in rows.indices where rows[n]["kind"] as? String=="live" {
+            guard let rowID=rows[n]["id"] as? String,let source=rows[n]["source"] as? String,
+                  let item=WatchHistory.shared.item(rowID,source:source) else{continue}
+            let display=prefs.display(item,source)
+            rows[n]["title"]=display.title
+            rows[n]["logo"]=display.logo
+            if display.stationID != nil {rows[n]["cover"]=item.logo}
+        }
+        emit("historyState",["items":rows])
     }
     lazy var schedule = RecordingSchedule(defaults:defaults)
     func sendRecordings(){
-        emit("recordingState",["items":Recordings.shared.items,"plans":schedule.rows,"series":schedule.seriesRows])
+        let prefs=branding
+        func labeled(_ row:[String:Any])->[String:Any] {
+            guard let title=row["channel"] as? String,let id=row["channelID"] as? String,
+                  let source=row["source"] as? String else{return row}
+            var result=row
+            result["displayChannel"]=prefs.display(MediaItem(title:title,channelID:id),source).title
+            return result
+        }
+        emit("recordingState",["items":Recordings.shared.items,"plans":schedule.rows.map(labeled),"series":schedule.seriesRows.map(labeled)])
     }
     func applicationWillTerminate(_ notification:Notification){saveCurrentPlayback()}
     func updateCounts(){
@@ -621,7 +648,9 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             }
         }
         NSApp.mainMenu=menu
+        DispatchQueue.global(qos:.userInitiated).async { _=StationDirectory.shared }
         let c=WKWebViewConfiguration()
+        c.setURLSchemeHandler(StationLogos(),forURLScheme:"relaylogo")
         c.userContentController.add(self,name:"relay")
         web=WKWebView(frame:.zero,configuration:c)
         web.navigationDelegate=self
@@ -718,7 +747,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             if let key=s.catalog{row["count"]=counts[key]}else{row["count"]=s.playlist.items.count}
             return row
         }
-        emit("setStatus",["tmdbArtwork":defaults.object(forKey:"tmdbArtwork") as? Bool ?? true,"channelPreviews":previewsEnabled,"tmdb":tmdb != nil,"tmdbUnavailable":tmdbUnavailable,"sources":list,"accent":accent,"active":current,"view":defaults.string(forKey:"guideView") ?? "grid","hours":hours,"showUpNext":showUpNext,"timeShiftMinutes":LiveTimeShift.minutes,"timeShiftDurations":LiveTimeShift.durations,"fastDownloads":defaults.bool(forKey:"fastDownloads"),"busy":Array(busy)])
+        emit("setStatus",["stationBranding":branding.enabled,"tmdbArtwork":defaults.object(forKey:"tmdbArtwork") as? Bool ?? true,"channelPreviews":previewsEnabled,"tmdb":tmdb != nil,"tmdbUnavailable":tmdbUnavailable,"sources":list,"accent":accent,"active":current,"view":defaults.string(forKey:"guideView") ?? "grid","hours":hours,"showUpNext":showUpNext,"timeShiftMinutes":LiveTimeShift.minutes,"timeShiftDurations":LiveTimeShift.durations,"fastDownloads":defaults.bool(forKey:"fastDownloads"),"busy":Array(busy)])
         if reload {
             sendWatchlist()
             revision += 1
@@ -735,6 +764,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                 if let group=ChannelGroup.groups(key,defaults).first(where:{"::personal:"+$0.id==filter["group"]}) {
                     parameters["members"]=String(decoding:(try? encode(group.channels.map(\.key))) ?? Data(),as:UTF8.self)
                 }else{parameters.removeValue(forKey:"members")}
+                let prefs=branding
                 let params=parameters
                 guideParams=params
                 let posterKey=s.catalog ?? s.id
@@ -775,6 +805,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                         v.schedules[i.id]=s.guide.schedule(for:i)
                         v.logos[i.id]=s.guide.logo(for:i)
                     }
+                    v.items=v.items.map{prefs.display($0,key)}
                     let d=try encode(v)
                     let json=String(decoding:d,as:UTF8.self)
                     DispatchQueue.main.async { if self.current==key && request==self.revision { self.emit("library",["json":json,"id":key,"revision":String(request)]) } }
@@ -818,7 +849,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
         let key=a["id"] ?? current
         let src=sources.first{$0.id==key}
         defer {
-            if ["view","hours","previewSetting","upNext","speed","accent","timeShift","favorite","removeSaved","watchlist","setGroups","shortcuts","tmdbArtwork","save","remove"].contains(op) {backup()}
+            if ["view","hours","previewSetting","upNext","speed","accent","timeShift","favorite","removeSaved","watchlist","setGroups","shortcuts","stationBranding","tmdbArtwork","save","remove"].contains(op) {backup()}
         }
         switch op {
         case "setGroups":
@@ -845,6 +876,27 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                 backup()
             }
             sendPreferences()
+        case "stationBranding":
+            defaults.set(a["enabled"]=="true",forKey:"stationBranding")
+            sendHistory();sendRecordings();state()
+        case "stationSearch":
+            guard let text=a["query"],let token=a["token"],text.count<=120 else{return}
+            stationLookup?.cancel()
+            stationLookup=Task { @MainActor in
+                let results=await Task.detached {StationDirectory.shared.search(text)}.value
+                if !Task.isCancelled {self.emit("stationResults",["token":token,"results":results])}
+            }
+        case "stationChoice":
+            guard let s=src,key==current,branding.enabled,let itemID=a["item"],let choice=a["choice"],
+                  choice.isEmpty || choice=="playlist" || StationDirectory.shared.stations[choice] != nil else{return}
+            var item=s.playlist.items.first{$0.id==itemID}
+            if let file=s.catalog {item=try? Catalog(file).item(itemID)}
+            guard let item,item.kind=="live" else{notice("This channel is no longer available.");return}
+            var choices=branding.choices
+            choices[StationPreferences.key(item,key)]=choice.isEmpty ? nil:choice
+            defaults.set(choices,forKey:"stationChoices")
+            sendHistory();sendRecordings();state()
+            notice(choice.isEmpty ? "Automatic matching restored":"Channel branding saved")
         case "tmdbArtwork":
             defaults.set(a["enabled"] == "true",forKey:"tmdbArtwork")
         case "poster":
@@ -911,7 +963,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                     } else {
                         guard let id = Int(a["person"] ?? ""), id > 0 else { return }
                         let (actor, credits, works) = try await client.profile(id)
-                        let movies = try await self.librarySearch.results(library,query:actor.name,kind:"",metadata:credits)
+                        let movies = try await self.librarySearch.results(library,query:actor.name,kind:"",metadata:credits,branding:self.branding)
                         payload["works"] = String(decoding:try encode(works),as:UTF8.self)
                         payload["actor"] = String(decoding:try encode(actor),as:UTF8.self)
                         payload["movies"] = String(decoding:try encode(movies),as:UTF8.self)
@@ -939,7 +991,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                         metadata = try await client.searchMetadata(query)
                         guard self.tmdb === client else { return }
                     }
-                    let hits = try await self.librarySearch.results(library,query:query,kind:kind,metadata:metadata)
+                    let hits = try await self.librarySearch.results(library,query:query,kind:kind,metadata:metadata,branding:self.branding)
                     try Task.checkCancellation()
                     let count = hits.count
                     let limit = max(60,Int(a["limit"] ?? "") ?? 60)
@@ -1090,7 +1142,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             update(s,true,true)
         case "remove":
             if let s=src,!busy.contains(key) {
-                do {try fm.removeItem(at:path(key)); removeCatalog(s.catalog);posterCache[s.catalog ?? key]=nil;posterAttempts[s.catalog ?? key]=nil;try? fm.removeItem(at:root.appendingPathComponent(key+".posters")); defaults.removeObject(forKey:"stars."+s.id);sources.removeAll{$0.id==s.id};WatchHistory.shared.removeSource(key);try? watchlist.replace(watchlist.entries.filter{$0.source != key});schedule.removePlaylist(key);state();emit("saved")} catch {notice(error.localizedDescription)}
+                do {try fm.removeItem(at:path(key)); removeCatalog(s.catalog);posterCache[s.catalog ?? key]=nil;posterAttempts[s.catalog ?? key]=nil;try? fm.removeItem(at:root.appendingPathComponent(key+".posters")); defaults.removeObject(forKey:"stars."+s.id);defaults.set(branding.choices.filter{!$0.key.hasPrefix(s.id+"|")},forKey:"stationChoices");sources.removeAll{$0.id==s.id};WatchHistory.shared.removeSource(key);try? watchlist.replace(watchlist.entries.filter{$0.source != key});schedule.removePlaylist(key);state();emit("saved")} catch {notice(error.localizedDescription)}
             }
         case "sync","reload": if let s=src {update(s,op=="sync")}
         case "favorite":
@@ -1103,7 +1155,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                   let token=a["revision"],token==String(revision),let offset=a["offset"] else{return}
             var params=guideParams
             params["kind"]="live";params["offset"]=offset
-            let query=params
+            let query=params,prefs=branding
             reads.async {
                 do {
                     struct Batch:Encodable {
@@ -1113,7 +1165,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                     }
                     let page=try Catalog(catalog).page(query)
                     guard String(page.offset)==offset,!page.items.isEmpty else{throw Failure("Channel list changed. Reload the guide.")}
-                    var batch=Batch(items:page.items)
+                    var batch=Batch(items:page.items.map{prefs.display($0,key)})
                     for i in page.items {
                         batch.schedules[i.id]=source.guide.schedule(for:i)
                         batch.logos[i.id]=source.guide.logo(for:i)
@@ -1211,7 +1263,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                     if i.kind=="live",i.logo.isEmpty{i.logo=s.guide.logo(for:i)}
                     let channel=i
                     if op=="download"{self.beginDownload(i,u)}
-                    else{playMedia(u,title:i.title,metadata:i.metadata,live:i.kind=="live",ticket:WatchTicket(key,i,restart:a["restart"]=="true"),upcoming:upcoming,programEnd:{ [weak owner=self] date in
+                    else{playMedia(u,title:self.branding.display(i,key).title,metadata:i.metadata,live:i.kind=="live",ticket:WatchTicket(key,i,restart:a["restart"]=="true"),upcoming:upcoming,programEnd:{ [weak owner=self] date in
                         owner?.sources.first(where:{$0.id==key})?.guide.schedule(for:channel).first(where:{$0.start<=date && date<$0.end})?.end
                     })}
                 }

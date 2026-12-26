@@ -20,11 +20,12 @@ private struct SearchEntry {
     let title, extra, year, tmdbID: String
     let words: [String]
 
-    init(_ item: MediaItem, source: String) {
+    init(_ original:MediaItem, source:String, branding:StationPreferences) {
+        let item=branding.display(original,source)
         let series = item.kind == "series"
         let name = series ? item.show : item.title
         hit = SearchHit(source:source, id:item.id, kind:item.kind, title:name,
-                        image:series ? (item.seriesPoster ?? item.cover) : (item.cover.isEmpty ? item.logo : item.cover))
+                        image:item.stationID != nil ? item.logo : series ? (item.seriesPoster ?? item.cover) : (item.cover.isEmpty ? item.logo : item.cover))
         let metadata = item.metadata
         let parsed = item.kind == "live" ? nil : TMDB.searchTitle(item)
         title = searchText(parsed?.0 ?? name)
@@ -33,7 +34,7 @@ private struct SearchEntry {
         tmdbID = series ? metadata["tmdb-show-id"] ?? metadata["series-tmdb-id"] ?? "" :
             metadata["tmdb-id"] ?? metadata["tmdb_id"] ?? metadata["tmdb"] ?? ""
         let tags = ["genre","genres","director","cast","actors","year"].compactMap { metadata[$0] }
-        extra = searchText(([name,year,item.group,item.channelID] + tags).joined(separator:" "))
+        extra = searchText(([name,year,item.group,item.channelID] + tags + (item.playlistTitle.map{[$0]} ?? [])).joined(separator:" "))
     }
 
     func score(_ query: String, terms: [String]) -> Int {
@@ -75,7 +76,9 @@ private func closeSpelling(_ term: String, _ word: String) -> Bool {
 actor LibrarySearch {
     private var catalogs = [String:[SearchEntry]]()
 
-    func results(_ sources: [Source], query: String, kind: String, metadata: [MetadataMatch]?) throws -> [SearchHit] {
+    private var previous:StationPreferences?
+    func results(_ sources: [Source], query: String, kind: String, metadata: [MetadataMatch]?,branding:StationPreferences) throws -> [SearchHit] {
+        if previous != branding {catalogs.removeAll();previous=branding}
         let current = Set(sources.compactMap(\.catalog))
         catalogs = catalogs.filter { current.contains($0.key) }
         let text = searchText(query)
@@ -89,13 +92,13 @@ actor LibrarySearch {
             if let file = source.catalog {
                 if let cached = catalogs[file] { entries = cached }
                 else {
-                    try Catalog(file).searchItems { entries.append(SearchEntry($0,source:source.id)) }
+                    try Catalog(file).searchItems { entries.append(SearchEntry($0,source:source.id,branding:branding)) }
                     catalogs[file] = entries
                 }
             } else {
                 var seen = Set<String>()
                 for item in source.playlist.items where item.kind != "series" || seen.insert(item.show).inserted {
-                    entries.append(SearchEntry(item,source:source.id))
+                    entries.append(SearchEntry(item,source:source.id,branding:branding))
                 }
             }
             var seen = Set<String>()

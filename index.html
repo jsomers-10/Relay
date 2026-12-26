@@ -1,6 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src relaylogo: https: http: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <style>
 :root{color-scheme:dark;--ink:#f1f5fa;--sub:#abb4c1;--muted:#8994a3;--blue:#79baff;--line:#30363e;--back:#111419;--panel:#1b2027;--rail:224px}
 *{box-sizing:border-box}
@@ -271,9 +271,9 @@ dialog:has(#preferences){width:600px;max-height:94vh}
 #updatePrompt p{line-height:1.5}
 #updatePrompt .actions{justify-content:flex-end}
 #preferences .top{padding-bottom:20px;border-bottom:1px solid var(--line);margin-bottom:20px}
-:is(#upNextSetting,#previewSetting){margin:20px 0;gap:16px}
-:is(#upNextSetting,#previewSetting) small{display:block;margin-top:4px;font-size:13px;color:var(--sub)}
-:is(#upNextSetting,#previewSetting) button{width:68px;justify-content:center}
+:is(#upNextSetting,#previewSetting,#stationBranding){margin:20px 0;gap:16px}
+:is(#upNextSetting,#previewSetting,#stationBranding) small{display:block;margin-top:4px;font-size:13px;color:var(--sub)}
+:is(#upNextSetting,#previewSetting,#stationBranding) button{width:68px;justify-content:center}
 #preferences h3{font-size:16px}
 #preferences .tabs button{height:32px}
 dialog:has(#preferences) > .actions{z-index:2;position:sticky;bottom:-24px;background:#191e25;padding:16px 4px 20px;margin-inline:-4px;margin-bottom:-24px}
@@ -491,6 +491,13 @@ dialog:has(#universal){width:min(680px,92vw);padding:0;overflow:hidden}
 #captionEditor input[type=range]{width:155px;accent-color:var(--blue);padding:0;border:none;background:none;height:22px}
 #ccPercent{width:44px;text-align:right;font-variant-numeric:tabular-nums}
 #ccHint{display:block;line-height:1.45;margin-top:12px;color:var(--sub)}
+#stationEditor .art{width:54px;height:38px;font-size:14px}
+.stationOptions{margin:14px 0 20px}
+#stationQuery{margin:8px 0}
+#stationMatches{height:min(37vh,336px);overflow:auto;color:var(--sub)}
+#stationMatches button{width:100%;height:58px;text-align:left;background:transparent;color:var(--ink);padding:6px 8px}
+#stationMatches button:hover,#stationMatches button:focus-visible{background:var(--raised)}
+#stationMatches small{display:block;color:var(--sub);margin-top:3px}
 </style>
 <header id="head"><div id="leading"></div><div id="trailing"></div></header>
 <main id="main"></main>
@@ -612,7 +619,7 @@ function historyState(v){
 let plans=[],seriesRules=[]
 const upcoming=()=>plans.filter(p=>!p.recording)
 function planFor(i,p){
- return p && plans.find(q=>q.source===active && q.channel===i.title && q.channelID===i.channelID &&
+ return p && plans.find(q=>q.source===active && q.channel===(i.playlistTitle||i.title) && q.channelID===i.channelID &&
   q.group===i.group && Math.abs(q.start-p.start)<1)
 }
 function recordMark(i,p){
@@ -720,12 +727,12 @@ function recordingList(){
  const pending=upcoming()
  const series=seriesRules.length?'<h2 class="planHeading">Series</h2>'+seriesRules.map(r=>
   `<div class="row planRow">${icon('record')}<div class="grow"><h3 class="ell">${esc(r.title)}</h3>
-  <p class="ell">Every airing · ${esc(r.channel)} · ${esc(sourceName(r.source))}</p></div>
+  <p class="ell">Every airing · ${esc(r.displayChannel||r.channel)} · ${esc(sourceName(r.source))}</p></div>
   ${btn('Stop series',"send('cancelSeries',{series:'"+r.id+"'})",'clear','','Cancel future airings and keep saved episodes')}</div>`
  ).join(''):''
  const queue=pending.length?`<h2 class="planHeading">Scheduled</h2>`+pending.map(q=>
   `<div class="row planRow">${icon('record')}<div class="grow"><h3 class="ell">${esc(q.title)}</h3>
-  <p class="ell">${esc(q.channel)} · ${date(q.start)} · ${span(q)}</p></div>
+  <p class="ell">${esc(q.displayChannel||q.channel)} · ${date(q.start)} · ${span(q)}</p></div>
   ${btn(q.seriesID?'Skip airing':'Cancel',"send('cancelSchedule',{plan:'"+q.id+"'})",'clear','','Cancel scheduled recording')}</div>`
  ).join('')+'<p class="planHint">Relay records in the background when you close the window. Keep your Mac awake and leave Relay running.</p>':''
  const heading=`<button class="clear back" onclick="openHome()">${icon('left')}Home</button>
@@ -1260,6 +1267,7 @@ function groupManager(channel=selected){
  const list=myGroups()
  box(`${dialogTitle('Channel groups','')}
  ${channel?`<p>Add or remove <strong>${esc(channel.title)}</strong> in your groups.</p>`:''}
+ ${channel&&state.stationBranding!==false?`<div class="row prefRow"><div class="grow">IPTV-org<small>${esc(channel.stationID||(channel.stationChoice?'Playlist branding':'No match'))}</small></div>${btn('Change match','stationEditor()')}</div>`:''}
  <form class="row" id="newGroup"><input aria-label="New group name" id="groupName" required maxlength="80" placeholder="New group name"><button class="primary">Create</button></form>
  <div id="groupList">${list.map((g,n)=>{
    const inGroup=channel&&g.channels.some(c=>c.key===favoriteID(channel))
@@ -1273,7 +1281,7 @@ function groupManager(channel=selected){
    const name=$('groupName').value.trim()
    if(!validGroup(name))return
    const id='xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>((crypto.getRandomValues(new Uint8Array(1))[0]&(c==='x'?15:3))|(c==='x'?0:8)).toString(16))
-   myGroups().push({id,name,channels:channel?[{key:favoriteID(channel),title:channel.title}]:[]})
+   myGroups().push({id,name,channels:channel?[{key:favoriteID(channel),title:channel.playlistTitle||channel.title}]:[]})
    saveGroups();groupManager(channel)
  }
 }
@@ -1296,14 +1304,14 @@ function reorder(index,n,by){
 }
 function groupToggle(n){
  const rows=myGroups()[n].channels,i=groupChannel,key=favoriteID(i),index=rows.findIndex(c=>c.key===key)
- if(index<0)rows.push({key,title:i.title});else rows.splice(index,1)
+ if(index<0)rows.push({key,title:i.playlistTitle||i.title});else rows.splice(index,1)
  saveGroups();groupManager(i)
 }
 function editGroup(n){
  const g=myGroups()[n]
  box(`${dialogTitle('Edit group','groupManager(groupChannel)')}
  <form class="row" id="renameGroup"><input aria-label="Group name" id="newName" value="${esc(g.name)}" maxlength="80" required><button>Rename</button></form>
- <div id="groupList">${g.channels.map((c,i)=>`<div class="row arrange"><span class="grow ell">${esc(c.title)}</span>${moveButtons(i,g.channels.length,n)}${btn('Remove',`removeMember(${n},${i})`,'clear')}</div>`).join('')||'<p>Add channels from the live guide.</p>'}</div>
+ <div id="groupList">${g.channels.map((c,i)=>`<div class="row arrange"><span class="grow ell">${esc(personal.stationLabels?.[c.key]||c.title)}</span>${moveButtons(i,g.channels.length,n)}${btn('Remove',`removeMember(${n},${i})`,'clear')}</div>`).join('')||'<p>Add channels from the live guide.</p>'}</div>
  <div class="row actions">${btn('Delete group','askGroupDelete('+n+')','danger')}${btn('View group',"finishGroups("+n+")",'push primary')}</div>`)
  $('renameGroup').onsubmit=e=>{
    e.preventDefault();const name=$('newName').value.trim()
@@ -1355,7 +1363,7 @@ modal.onclick=e=>{if(e.target==modal && (e.clientX<modal.offsetLeft||e.clientX>m
 let stars=new Set(),pendingFavorites=false,jobs=[]
 const starGroup='::stars'
 function favoriteID(i,episode=false){
- const title=i.title.trim().replace(/[A-Z]/g,c=>c.toLowerCase())
+ const title=(i.playlistTitle||i.title).trim().replace(/[A-Z]/g,c=>c.toLowerCase())
  if(i.kind=='live')return 'L:'+title+'|'+i.channelID
  if(i.kind=='movie')return 'M:'+title+'|'+(i.metadata.year||'')
  const show=i.show.trim().replace(/[A-Z]/g,c=>c.toLowerCase())
@@ -1460,13 +1468,13 @@ function library(v){
  const hadGuide=!!data?.synced
  const oldPage=data?.page?.offset
  const prev=$('grid'),x=prev?.scrollLeft,y=prev?.scrollTop
- const oldTitle=selected?.title,oldLink=selected?.url,oldStart=program?.start
+ const oldTitle=selected?.playlistTitle||selected?.title,oldLink=selected?.url,oldStart=program?.start
  data=v.json?JSON.parse(v.json):null;active=v.id;stars=new Set(data?.favorites||[])
  guideToken=data?.page?.kind=='live'?v.revision:null
  loadingBlock=null;blocks=new Set([0])
  if(data){data.items.forEach((i,n)=>i.index=n)
  if(same){
-   selected=data.items.find(i=>i.id==selected?.id)||data.items.find(i=>i.title==oldTitle&&i.url==oldLink)
+   selected=data.items.find(i=>i.id==selected?.id)||data.items.find(i=>(i.playlistTitle||i.title)==oldTitle&&i.url==oldLink)
    program=selected?schedule(selected).find(p=>p.start==oldStart):null
  }
  if(data.page){kind=data.page.kind;group=data.page.group;query=data.page.query}
@@ -1478,7 +1486,7 @@ function library(v){
  if(watchOpen&&pendingSaved?.id===active&&data)savedTitle(pendingSaved)
  if(same&&document.querySelector('.shelf')&&oldPage==data.page?.offset)document.querySelector('.shelf').scrollTop=shelfY
  if(same&&modal.open&&$('season')&&data.items[episodeParent]?.show==episodeItems[0]?.show)openItem(episodeParent,$('season').value)
- if(same&&prev&&$('grid')){$('grid').scrollLeft=x;if(!firstGuide&&oldPage==data.page?.offset&&oldTitle==selected?.title)$('grid').scrollTop=y}
+ if(same&&prev&&$('grid')){$('grid').scrollLeft=x;if(!firstGuide&&oldPage==data.page?.offset&&oldTitle==(selected?.playlistTitle||selected?.title))$('grid').scrollTop=y}
 }
 function setWindowLayout({compact}){
  $('head').classList.toggle('compact',compact)
@@ -1732,6 +1740,54 @@ window.addEventListener('blur',stopPreview)
 window.addEventListener('resize',stopPreview)
 document.addEventListener('scroll',stopPreview,true)
 document.addEventListener('pointerdown',stopPreview,true)
+function brandingSetting(){
+ const on=state.stationBranding!==false
+ return `<div class="row" id="stationBranding"><div class="grow">IPTV-org channel names and logos
+ <small>Match live channels on this Mac. Unmatched channels keep playlist branding. Right-click a channel to change its match.</small></div>
+ <div class="tabs" role="group" aria-label="IPTV-org channel names and logos">${[true,false].map(v=>`<button aria-pressed="${on===v}" class="${on===v?'sel':''}" onclick="setBranding(${v})">${v?'On':'Off'}</button>`).join('')}</div></div>`
+}
+function setBranding(enabled){
+ state.stationBranding=enabled
+ $('stationBranding').outerHTML=brandingSetting()
+ send('stationBranding',{enabled:String(enabled)})
+}
+let stationHits=[],stationRequest=0,stationTimer
+function stationEditor(channel=groupChannel){
+ if(!channel||state.stationBranding===false)return
+ groupChannel=channel
+ const original=channel.playlistTitle||channel.title
+ const mode=channel.stationChoice==='playlist'?'Playlist':channel.stationChoice?'Manual':channel.stationID?'Automatic':'No match'
+ box(`<section id="stationEditor">${dialogTitle('Channel match','groupManager(groupChannel)')}
+ <div class="row prefRow">${art(channel,channel.logo)}<div class="grow ell"><strong>${esc(channel.title)}</strong>
+ <small class="ell">${mode}${channel.stationID?' · '+esc(channel.stationID):''}</small>
+ <small class="ell" title="${esc(original)}">Playlist · ${esc(original)}</small></div></div>
+ <div class="row stationOptions">${btn('Automatic',"setStation('')",!channel.stationChoice?'primary':'')}${btn('Use playlist',"setStation('playlist')",channel.stationChoice==='playlist'?'primary':'')}</div>
+ <label for="stationQuery">Search IPTV-org by station name or ID</label>
+ <input id="stationQuery" type="search" maxlength="120" placeholder="Channel name or ID" oninput="findStations()">
+ <div id="stationMatches" aria-live="polite"></div></section>`)
+ const field=$('stationQuery')
+ field.value=channel.stationID?channel.title:original.replace(/^\s*(?:[A-Z]{2,3})\s*[|:–-]+\s*/i,'').replace(/(?:\s+(?:HD|UHD|FHD|SD|4K|1080p|720p))+$/i,'')
+ field.focus();field.select();findStations()
+}
+function findStations(){
+ clearTimeout(stationTimer)
+ const token=String(++stationRequest),query=$('stationQuery').value.trim()
+ $('stationMatches').textContent=query?'Searching…':'Enter a station name or ID.'
+ if(query)stationTimer=setTimeout(()=>send('stationSearch',{token,query}),140)
+}
+function stationResults({token,results}){
+ const list=$('stationMatches')
+ if(!modal.open||!list||token!==String(stationRequest))return
+ stationHits=results
+ list.innerHTML=results.map((hit,n)=>`<button class="row" onclick="setStation(stationHits[${n}].id)">
+ ${art({title:hit.name},hit.logo,true)}<span class="grow ell">${esc(hit.name)}<small class="ell">${esc(hit.country)} · ${esc(hit.id)}</small></span>
+ ${hit.id===groupChannel.stationID?'Current':icon('right')}</button>`).join('')||'<p>No matches. Try another name or use the playlist.</p>'
+ list.scrollTop=0
+}
+function setStation(choice){
+ send('stationChoice',{id:active,item:groupChannel.id,choice})
+ clearTimeout(stationTimer);stationRequest++;closeBox();groupChannel=null
+}
 function previewSetting(){
  return `<div class="row" id="previewSetting"><div class="grow">Channel previews
  <small>Hover over a channel to watch a muted live preview.</small></div>
@@ -1772,11 +1828,11 @@ let software={current:'',latest:'',message:'',busy:false}
 function renderUpdate(){
  const row=$('softwareUpdate')
  if(!row)return
- row.innerHTML='<div class="grow">Relay 3.0.0 · Beta 3<small>Local beta · Automatic updates are off</small></div>'
+ row.innerHTML='<div class="grow">Relay 3.0.0 · Beta 4<small>Local beta · Automatic updates are off</small></div>'
 }
 function offerUpdate(){
  box(`<div id="updatePrompt"><h2>Relay ${esc(software.latest)} is available</h2>
-  <p id="updateText" role="status">You have Relay 3.0.0 · Beta 3. Installing the update restarts Relay and closes the player.</p>
+  <p id="updateText" role="status">You have Relay 3.0.0 · Beta 4. Installing the update restarts Relay and closes the player.</p>
   <div class="row actions">${btn('Later','closeBox()')}
    <button class="primary" id="installRelay" onclick="send('installUpdate')">Install and Restart</button>
   </div></div>`)
@@ -1792,7 +1848,7 @@ function updateState(value){
  }
 }
 function settings(playlists=false){
- box(`<div id="preferences"><div class="row top"><h2>Settings</h2><div class="tabs push">${btn('General','settings()',playlists?'':'sel')}${btn('Playlists','settings(true)',playlists?'sel':'')}</div></div>${playlists?'<div id="sourceRows"></div>':`<div class="row" id="softwareUpdate"></div><div class="betaLinks" id="betaLinks">${betaLinks()}</div>${tmdbSettings()}<div>Live TV layout</div><div class="tabs" role="group" aria-label="Live TV layout" id="viewSetting">${viewButtons()}</div><label for="frequency">Automatic guide refresh</label><select id="frequency" onchange="send('hours',{value:this.value})">${options([[0,'When Relay opens'],...Array.from({length:23},(_,i)=>[i+2,'Every '+(i+2)+' hours'])],state.hours)}</select><p>Relay refreshes while open and catches up at launch. Times use your Mac’s time zone.</p>${timeShiftSetting()}${previewSetting()}${upNextSetting()}<label for="speed">Movie and episode downloads</label><select id="speed" onchange="send('speed',{value:this.value})">${options([['paced','Playback speed'],['fast','Fast']],state.fastDownloads?'fast':'paced')}</select><p>Playback speed saves one title at a time in real time using FFmpeg. Fast can download two parts at once. Providers may detect either mode.</p>${accentControls()}`}</div><div class="row actions">${btn('Add playlist','edit()','','add')}${btn('Done','closeBox()','push primary')}</div>`)
+ box(`<div id="preferences"><div class="row top"><h2>Settings</h2><div class="tabs push">${btn('General','settings()',playlists?'':'sel')}${btn('Playlists','settings(true)',playlists?'sel':'')}</div></div>${playlists?'<div id="sourceRows"></div>':`<div class="row" id="softwareUpdate"></div><div class="betaLinks" id="betaLinks">${betaLinks()}</div>${tmdbSettings()}<div>Live TV layout</div><div class="tabs" role="group" aria-label="Live TV layout" id="viewSetting">${viewButtons()}</div><label for="frequency">Automatic guide refresh</label><select id="frequency" onchange="send('hours',{value:this.value})">${options([[0,'When Relay opens'],...Array.from({length:23},(_,i)=>[i+2,'Every '+(i+2)+' hours'])],state.hours)}</select><p>Relay refreshes while open and catches up at launch. Times use your Mac’s time zone.</p>${timeShiftSetting()}${brandingSetting()}${previewSetting()}${upNextSetting()}<label for="speed">Movie and episode downloads</label><select id="speed" onchange="send('speed',{value:this.value})">${options([['paced','Playback speed'],['fast','Fast']],state.fastDownloads?'fast':'paced')}</select><p>Playback speed saves one title at a time in real time using FFmpeg. Fast can download two parts at once. Providers may detect either mode.</p>${accentControls()}`}</div><div class="row actions">${btn('Add playlist','edit()','','add')}${btn('Done','closeBox()','push primary')}</div>`)
  renderUpdate();refreshSources();theme(state.accent||'#79baff')
 }
 function edit(existing=false,s={}){
@@ -1819,7 +1875,8 @@ function seriesArt(i){
  return art({title:i.show||i.title,cover,logo:'',id:''})
 }
 function art(i,url='',exclusive=false){
- const urls=[...new Set((exclusive?[url]:[url,i.cover,i.logo,data?.logos?.[i.id]]).filter(src=>/^(https?:|data:image\/)/i.test(src)))]
+ if(i.stationID && i.logo?.startsWith('relaylogo:'))url=i.logo
+ const urls=[...new Set((exclusive?[url]:[url,i.cover,i.logo,data?.logos?.[i.id]]).filter(src=>/^(relaylogo:|https?:|data:image\/)/i.test(src)))]
  const src=urls.shift()
  return `<span class="art">${esc((i.title||'').split(/\s+/).filter(w=>/^[\p{L}\p{N}]/u.test(w)).slice(0,2).map(w=>w[0]).join('').toUpperCase())}${src?`<img loading="lazy" src="${esc(src)}" data-fallback="${esc(JSON.stringify(urls))}" onerror="nextImage(this)" alt="">`:''}</span>`
 }
@@ -1889,7 +1946,7 @@ function render(){stopPreview();
  const members=myGroups().find(g=>'::personal:'+g.id===group)
  if(group!=starGroup&&!groups.includes(group)&&!members)group=''
  const q=query.trim().toLowerCase()
- items=data.page?all:members?members.channels.map(c=>all.find(i=>favoriteID(i)===c.key)).filter(Boolean):all.filter(i=>(!group||(group==starGroup?stars.has(favoriteID(i))||stars.has(favoriteID(i,true)):i.group==group))&&(!q||[i.title,i.show,i.group,i.channelID].join(' ').toLowerCase().includes(q)))
+ items=data.page?all:members?members.channels.map(c=>all.find(i=>favoriteID(i)===c.key)).filter(Boolean):all.filter(i=>(!group||(group==starGroup?stars.has(favoriteID(i))||stars.has(favoriteID(i,true)):i.group==group))&&(!q||[i.title,i.playlistTitle,i.show,i.group,i.channelID].join(' ').toLowerCase().includes(q)))
  if(!selected||!items.includes(selected)){selected=(kind=='live'&&!day&&items.slice(0,data.page?.limit??items.length).find(current))||items[0];program=null}
  if(guideToken&&kind=='live')items.length=data.page.count
  const live=kind=='live'
@@ -2077,7 +2134,7 @@ function details(i,p){
  detailListing=p?{item:i,listing:p}:null
  const point=findPoint(i)
  const ref=data.page&&i.kind=="series"?"episodeItems":"data.items"
- box(`<div class="row space">${art(i,p?.icon)}<div class="grow"><h2>${esc(p?.title||i.title)}</h2><p>${esc(p?i.title+' · '+date(p.start)+' '+span(p):i.kind=='live'||(group&&group!=starGroup)?i.group:i.metadata.year||'')}</p><div class="row">${btn(i.kind=='live'?'Watch live':point?'Resume '+runtime(point.position):'Play','play('+ref+'['+i.index+'])','primary','play')}${point&&i.kind!='live'?btn("Start over","play("+ref+"["+i.index+"],true)","clear"):''}</div></div>${btn('','closeBox()','clear','close','Close')}</div>${i.kind!='live'?'<p id="synopsis"></p>':[p?.subtitle,p?.description,i.description].filter(Boolean).map(t=>'<p>'+esc(t)+'</p>').join('')}<div class="row space">${fav(i,i.kind=='series')}${i.kind!='live'?bookmark(i):''}${p?'<div class="row" id="detailSchedule">'+planControls(i,p)+'</div>':''}${i.kind!='live'?btn('Download MP4','download('+ref+'['+i.index+'])','','download'):''}</div><div class="row">${[...new Set([i.logo,i.cover,data?.logos?.[i.id]].filter(x=>x&&x!=(p?.icon||i.cover)))].map(x=>art(i,x)).join('')}</div>${p?'<details><summary>Program information</summary>'+fields(p.metadata)+'</details>':''}<details><summary>Playlist information</summary>${fields(i.metadata)}<pre>${esc(data.header+'\n'+i.raw)}</pre></details>${i.kind=='series'?btn('Episodes','openItem('+(data.page?episodeParent:i.index)+','+i.season+')','clear','left'):''}`)
+ box(`<div class="row space">${art(i,p?.icon)}<div class="grow"><h2>${esc(p?.title||i.title)}</h2><p>${esc(p?i.title+' · '+date(p.start)+' '+span(p):i.kind=='live'||(group&&group!=starGroup)?i.group:i.metadata.year||'')}</p><div class="row">${btn(i.kind=='live'?'Watch live':point?'Resume '+runtime(point.position):'Play','play('+ref+'['+i.index+'])','primary','play')}${point&&i.kind!='live'?btn("Start over","play("+ref+"["+i.index+"],true)","clear"):''}</div></div>${btn('','closeBox()','clear','close','Close')}</div>${i.kind!='live'?'<p id="synopsis"></p>':[p?.subtitle,p?.description,i.description].filter(Boolean).map(t=>'<p>'+esc(t)+'</p>').join('')}<div class="row space">${fav(i,i.kind=='series')}${state.stationBranding!==false&&i.kind==='live'?btn('Channel match','stationEditor(data.items['+i.index+'])','clear blue'):''}${i.kind!='live'?bookmark(i):''}${p?'<div class="row" id="detailSchedule">'+planControls(i,p)+'</div>':''}${i.kind!='live'?btn('Download MP4','download('+ref+'['+i.index+'])','','download'):''}</div><div class="row">${i.stationID?'':[...new Set([i.logo,i.cover,data?.logos?.[i.id]].filter(x=>x&&x!=(p?.icon||i.cover)))].map(x=>art(i,x)).join('')}</div>${p?'<details><summary>Program information</summary>'+fields(p.metadata)+'</details>':''}<details><summary>Playlist information</summary>${fields(i.metadata)}<pre>${esc(data.header+'\n'+i.raw)}</pre></details>${i.kind=='series'?btn('Episodes','openItem('+(data.page?episodeParent:i.index)+','+i.season+')','clear','left'):''}`)
  if(i.kind!='live')describe(i)
 }
 function refreshWindow(){
