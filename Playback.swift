@@ -5,7 +5,15 @@ import AVFoundation
 // Load the user's installed VLC 3 at runtime so a Mac without VLC can use AVKit.
 typealias Handle = OpaquePointer
 struct VLC {
-    static let shared = VLC()
+    private(set) static var shared = VLC()
+    private let releaseEngine: @convention(c) (Handle) -> Void
+    static func refreshCaptionStyle() {
+        // VLC reads font options at engine creation. Existing players retain
+        // their own instance until they finish, without retuning the stream.
+        guard let previous=shared,let replacement=VLC() else{return}
+        shared=replacement
+        previous.releaseEngine(previous.instance)
+    }
     let audioCallbacks: SpatialAudio.SetCallbacks?
     let audioFormat: SpatialAudio.SetFormat?
     let clock: SpatialAudio.Clock?
@@ -14,6 +22,28 @@ struct VLC {
     let option: @convention(c) (Handle, UnsafePointer<CChar>) -> Void
     let getTracks: (@convention(c) (Handle,UnsafeMutablePointer<UnsafeMutablePointer<UnsafeRawPointer?>?>) -> UInt32)?
     let freeTracks: (@convention(c) (UnsafeMutablePointer<UnsafeRawPointer?>,UInt32) -> Void)?
+    private let describeSubtitles: @convention(c) (Handle) -> UnsafeRawPointer?
+    private let releaseDescriptions: @convention(c) (UnsafeRawPointer) -> Void
+    let subtitle: @convention(c) (Handle) -> Int32
+    let selectSubtitle: @convention(c) (Handle, Int32) -> Int32
+
+    func subtitles(_ player:Handle) -> [StreamSubtitle] {
+        guard let head=describeSubtitles(player) else{return []}
+        defer {releaseDescriptions(head)}
+        // VLC 3 libvlc_track_description_t: ID, C string, next node.
+        var next:UnsafeRawPointer?=head
+        var tracks=[StreamSubtitle]()
+        while let node=next {
+            let id=node.load(as:Int32.self)
+            let name=node.load(fromByteOffset:8,as:UnsafePointer<CChar>?.self)
+            if id != -1 {
+                tracks.append(StreamSubtitle(id:id,label:name.flatMap{String(validatingUTF8:$0)} ?? "Track \(tracks.count+1)"))
+            }
+            next=node.load(fromByteOffset:16,as:UnsafeRawPointer?.self)
+        }
+        return tracks
+    }
+
     let audioTrack, videoTrack: (@convention(c) (Handle) -> Int32)?
     let currentMedia: @convention(c) (Handle) -> Handle?
     let readStats: @convention(c) (Handle, UnsafeMutableRawPointer) -> Int32
@@ -36,7 +66,7 @@ struct VLC {
         return output
     }
 
-    func makePlayer(_ url:URL,_ metadata:[String:String],preview:Bool=false) -> Handle? {
+    func makePlayer(_ url:URL,_ metadata:[String:String],preview:Bool=false,selectableSubtitles:Bool=false) -> Handle? {
         guard let media = location(instance,url.absoluteString) else { return nil }
         defer { releaseMedia(media) }
         for (key, value) in metadata where !value.contains("\n") && !value.contains("\r") {
@@ -54,6 +84,12 @@ struct VLC {
             option(media,":codec=avcodec,all")
         }
         if preview {option(media,":no-audio")}
+        if selectableSubtitles {
+            // Leave the subtitle decoder enabled without automatically choosing a track.
+            option(media,":sub-track=2147483647")
+        } else {
+            option(media,":no-spu")
+        }
         guard let p = create(media) else { return nil }
         return p
     }
@@ -86,6 +122,10 @@ struct VLC {
             currentMedia = try load("media_player_get_media")
             getTracks = try? load("media_tracks_get")
             freeTracks = try? load("media_tracks_release")
+            describeSubtitles = try load("video_get_spu_description")
+            releaseDescriptions = try load("track_description_list_release")
+            subtitle = try load("video_get_spu")
+            selectSubtitle = try load("video_set_spu")
             audioTrack = try? load("audio_get_track")
             videoTrack = try? load("video_get_track")
             readStats = try load("media_get_stats")
@@ -105,7 +145,8 @@ struct VLC {
             volume = try load("audio_set_volume")
             muteAudio = try load("audio_set_mute")
             let start: @convention(c) (Int32, UnsafePointer<UnsafePointer<CChar>?>) -> Handle? = try load("new")
-            let args = ["--intf=dummy", "--no-video-title-show", "--vout=macosx", "--quiet", "--no-lua", "--no-spu", "--no-sub-autodetect-file"].map { (s: String) in strdup(s) }
+            releaseEngine = try load("release")
+            let args = (["--intf=dummy", "--no-video-title-show", "--vout=macosx", "--quiet", "--no-lua", "--no-sub-autodetect-file"] + CaptionStyle.read().vlcOptions).map { (s: String) in strdup(s) }
             defer { args.forEach { free($0) } }
             guard let engine = start(Int32(args.count),args.map { UnsafePointer<CChar>($0) }) else { return nil }
             instance = engine
@@ -743,7 +784,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             record.isEnabled = true
             for button in [rewindButton, forwardButton, liveButton] { button.removeFromSuperview() }
         }
-        guard let v = VLC.shared, let p = v.makePlayer(url,metadata) else { useNative(); return }
+        guard let v = VLC.shared, let p = v.makePlayer(url,metadata,selectableSubtitles:true) else { useNative(); return }
         player = p
         if controls.superview==nil{installControls()}
         spatialAudio = v.spatialOutput(p,volume:volume.floatValue / 100)
@@ -751,6 +792,96 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         if speed != 1 {changeSpeed(speed)}
         if v.play(p) != 0 { status.stringValue = "Unable to open stream" }
     }
+    private var nativeSubtitles:AVMediaSelectionGroup?
+    private var nativeSubtitleOutput:AVPlayerItemLegibleOutput?
+    private var subtitleDiscovery:Task<Void,Never>?
+    private var chosenVLCSubtitle:Int32?
+
+    private func discoverNativeSubtitles() {
+        guard nativeSubtitles == nil, subtitleDiscovery == nil, let item=native?.currentItem else{return}
+        subtitleDiscovery=Task { @MainActor [weak self] in
+            let group=try? await item.asset.loadMediaSelectionGroup(for:.legible)
+            guard !Task.isCancelled,let self,self.native?.currentItem === item else{return}
+            self.subtitleDiscovery=nil
+            self.nativeSubtitles=group
+            if let group, group.allowsEmptySelection {item.select(nil,in:group)}
+            self.refreshSubtitleMenu()
+        }
+    }
+
+    private func refreshSubtitleMenu() {
+        if let player,let vlc=VLC.shared {
+            if chosenVLCSubtitle == nil && vlc.subtitle(player) != -1 {
+                _=vlc.selectSubtitle(player,-1)
+            }
+            if captions.streamMenuVisible {
+                captions.updateStreamTracks(StreamSubtitle.menu(vlc.subtitles(player),live:live))
+            }
+        } else if captions.streamMenuVisible,let group=nativeSubtitles {
+            let tracks:[StreamSubtitle]=group.options.enumerated().compactMap { index,track in
+                guard track.isPlayable else{return nil}
+                // AVFoundation can advertise a forced-only projection alongside
+                // the full track. Keep the original option index when filtering.
+                if track.hasMediaCharacteristic(.containsOnlyForcedSubtitles),
+                   group.options.contains(where:{$0.isPlayable && !$0.hasMediaCharacteristic(.containsOnlyForcedSubtitles) &&
+                        $0.extendedLanguageTag==track.extendedLanguageTag && track.extendedLanguageTag != nil}) {return nil}
+                let name=track.displayName.isEmpty ? "Track \(index+1)" : track.displayName
+                let language=track.extendedLanguageTag.flatMap{Locale(identifier:"en").localizedString(forIdentifier:$0)}
+                return StreamSubtitle(id:Int32(index),label:live ? name : (language ?? name))
+            }
+            captions.updateStreamTracks(StreamSubtitle.menu(tracks,live:live))
+        }
+    }
+
+    private func leaveSubtitleBuffer() {
+        guard let buffer=timeShift else{return}
+        guard record.recording == nil else {
+            captions.display("Stop recording before clearing the live buffer.",temporary:true)
+            return
+        }
+        captions.stop()
+        timeShift=nil
+        record.capture=nil
+        guideOrigin=nil
+        liveRange=nil
+        timeline=nil
+        pendingSeek=nil
+        lastSample=nil
+        playing=false
+        started=Date()
+        seek.isEnabled=false
+        seek.doubleValue=0
+        [rewindButton,forwardButton,liveButton].forEach{$0.removeFromSuperview()}
+        status.stringValue="Connecting to live…"
+        releasePlayer { [weak self] in
+            buffer.stop()
+            guard let self,!self.closed else{return}
+            self.record.isEnabled=true
+            self.startDirect()
+            self.mouseActivity()
+        }
+    }
+
+    private func selectStreamSubtitle(_ id:Int32?) -> Bool {
+        if let player,let vlc=VLC.shared {
+            chosenVLCSubtitle=nil
+            let result=vlc.selectSubtitle(player,id ?? -1)
+            if result == 0 {chosenVLCSubtitle=id}
+            return result == 0 || id == nil
+        }
+        if let item=native?.currentItem,let group=nativeSubtitles {
+            if let id,group.options.indices.contains(Int(id)) {
+                item.select(group.options[Int(id)],in:group)
+                nativeSubtitleOutput?.suppressesPlayerRendering=true
+                return true
+            }
+            nativeSubtitleOutput?.suppressesPlayerRendering=true
+            if group.allowsEmptySelection {item.select(nil,in:group)}
+            return id == nil
+        }
+        return id == nil
+    }
+
     private func installControls(){
         let content = window!.contentView!
         controls.wantsLayer=true
@@ -832,6 +963,13 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             return !self.live || self.currentProgramEnd() != nil
         }
         captions.statistics={ [weak self] in await self?.stats() ?? PlaybackStats() }
+        captions.canLeaveSubtitleBuffer = { [weak self] in self?.timeShift != nil && self?.native != nil }
+        captions.leaveSubtitleBuffer = { [weak self] in self?.leaveSubtitleBuffer() }
+        captions.selectStreamTrack = { [weak self] id in self?.selectStreamSubtitle(id) ?? false }
+        captions.refreshStreamTracks = { [weak self] in
+            self?.refreshSubtitleMenu()
+            self?.discoverNativeSubtitles()
+        }
         captions.install(in:content)
         captions.position={ [weak self] in
             if let p=self?.player,let v=VLC.shared{return Double(v.time(p))/1000}
@@ -860,7 +998,10 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             if now - self.lastUpdate >= 0.4 {
                 self.lastUpdate = now
                 self.checkpoint()
-                if !self.closed {self.update()}
+                if !self.closed {
+                    self.refreshSubtitleMenu()
+                    self.update()
+                }
             } else if !self.controls.isHidden {
                 self.update()
             }
@@ -900,9 +1041,13 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         native?.appliesMediaSelectionCriteriaAutomatically=false
         if let item=native?.currentItem {
             NotificationCenter.default.addObserver(self,selector:#selector(nativeJump),name:AVPlayerItem.timeJumpedNotification,object:item)
-            Task { @MainActor in
-                if let group=try? await item.asset.loadMediaSelectionGroup(for:.legible) {item.select(nil,in:group)}
-            }
+            let output=AVPlayerItemLegibleOutput()
+            output.suppressesPlayerRendering=true
+            captions.nativeOutput=output
+            output.setDelegate(captions,queue:.main)
+            item.add(output)
+            nativeSubtitleOutput=output
+            discoverNativeSubtitles()
         }
         if controls.superview==nil{installControls()}
         adjust()
@@ -1303,6 +1448,13 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func releasePlayer(_ completion: @escaping () -> Void) {
+        subtitleDiscovery?.cancel()
+        subtitleDiscovery=nil
+        nativeSubtitles=nil
+        captions.nativeOutput=nil
+        nativeSubtitleOutput=nil
+        chosenVLCSubtitle=nil
+        captions.resetStreamTracks()
         idle.playing(false)
         lastPicture = nil
         NotificationCenter.default.removeObserver(self,name:AVPlayerItem.didPlayToEndTimeNotification,object:nil)

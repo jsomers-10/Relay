@@ -1,6 +1,6 @@
 # Relay
 
-## 3.0.0 Beta 1
+## 3.0.0 Beta 2
 
 Quit the stable app with **⌘Q** before opening **Relay Beta**. Both copies use the same local library, Keychain and recording schedules. Stop active recordings and downloads before switching. Automatic updates are disabled for this local beta.
 
@@ -84,7 +84,7 @@ Choose **Settings → General → Live TV layout** to switch between Guide and L
 
 Use **⌘K** or the magnifying glass next to Downloads to search all playlists. In a library dropdown, type the start of a name or navigate with the arrow keys. Escape closes the dropdown.
 
-## Playback settings in Relay 3.0.0 Beta 1
+## Playback settings in Relay 3.0.0 Beta 2
 
 Open the gear just left of Picture in Picture. Choose a playback speed from 0.5× to 2× for movies, episodes and recordings. The sleep timer stops playback after 5 to 120 minutes and continues across automatic episode changes. Select Off to cancel it.
 
@@ -92,7 +92,11 @@ In Guide or List, hover over a channel to preview it in the artwork area. The mu
 
 ## Captions
 
-Open the gear to the left of Picture in Picture and choose **Subtitles**. Relay starts with captions off and disables VLC’s subtitle layer. Captions permanently printed into the picture remain visible.
+Use **Settings → General → Captions** to preview and save the font, size, text color, background color and opacity. The default is white on 75% opaque black. Reopen a VLC video to apply changes. Image subtitles and embedded styling can override these preferences.
+
+Relay shows **English** for live CC1 and hides the other numbered CC services. Movie and episode tracks use their language names when available.
+
+Open the gear to the left of Picture in Picture and choose **Subtitles**. Choose a track under **From stream** to display subtitles or closed captions supplied by the source. Relay uses AVFoundation for native playback and VLC’s track list for VLC playback. **Off** clears the selected track. Captions permanently printed into the picture remain visible. Relay preserves and lists in-band CEA‑608 captions when it detects them in the live buffer. Separate subtitle tracks may be absent from that buffer. Choose **Watch live · Clear buffer** to reconnect to the original stream for this session. This discards the current rewind buffer.
 
 - **Auto captions** uses the spoken language you choose. On macOS 26 or later Relay transcribes its own playback audio on the Mac. It may need audio capture permission and a one-time speech model download. Keep player audio enabled. When you skip ahead or back, Relay clears the previous scene and restarts recognition at the new position. The next words appear after playback resumes. Recognition can lag and make mistakes, especially with background music. It does not translate speech.
 - **Open SRT or WebVTT** displays a local subtitle file timed to the player, including after seeking. Select **Off** to stop captions. The overlay is for playback only.

@@ -465,6 +465,22 @@ dialog:has(#universal){width:min(680px,92vw);padding:0;overflow:hidden}
 .betaLinks button small{margin:0 0 0 auto;color:var(--sub);font-size:13px}
 .betaLinks svg{color:var(--muted)}
 #groupTools svg{width:17px;height:17px}
+#captionEditor .ccScene{display:flex;align-items:center;justify-content:center;min-height:88px;padding:12px;border-radius:10px;text-align:center;background:linear-gradient(168deg,#192739 0%,#496985 46%,#718d9c 60%,#31475a 61%,#17202c 92%)}
+#ccSample{padding:4px 10px;border-radius:3px;line-height:1.25;overflow-wrap:anywhere}
+#captionEditor .ccLine{padding:6px 0;border-bottom:1px solid var(--line);min-height:44px;flex-wrap:nowrap}
+#captionEditor label{margin:0}
+#captionEditor .actions{position:sticky;bottom:-24px;z-index:2;padding:12px 0 18px;margin:4px 0 -24px;background:#191e25}
+#captionEditor .dialogTitle{margin-bottom:10px}
+#captionEditor .choice{width:164px}
+#captionEditor .ccPalette{gap:10px;flex-wrap:nowrap}
+.ccPalette button,#captionEditor .ccPalette input{height:21px;width:21px;padding:0;border-radius:50%;box-shadow:0 0 0 1px #ffffff36;border:none}
+.ccPalette button[aria-pressed=true]{outline:2px solid var(--blue);outline-offset:2px}
+#captionEditor input[type=color]{appearance:none;cursor:pointer;background:conic-gradient(#dd6774,#f4ca69,#79d0ae,#79baff,#ad84fc,#dd6774)}
+.ccPalette input::-webkit-color-swatch-wrapper{padding:4px}
+.ccPalette input::-webkit-color-swatch{border:1px solid #222c38;border-radius:50%}
+#captionEditor input[type=range]{width:155px;accent-color:var(--blue);padding:0;border:none;background:none;height:22px}
+#ccPercent{width:44px;text-align:right;font-variant-numeric:tabular-nums}
+#ccHint{display:block;line-height:1.45;margin-top:12px;color:var(--sub)}
 </style>
 <header id="head"><div id="leading"></div><div id="trailing"></div></header>
 <main id="main"></main>
@@ -1020,7 +1036,7 @@ function accentControls(){
 
 let personal={groups:[],keys:{search:'⌘K'},standard:{},language:'en'}, personalSource=''
 function personalState(v){
- personal={...v,groups:JSON.parse(v.groups)}
+ personal={...v,groups:JSON.parse(v.groups),captionStyle:JSON.parse(v.captionStyle),captionDefaults:JSON.parse(v.captionDefaults)}
  personalSource=v.source
  if($('cloudReport'))$('cloudReport').textContent=v.cloudStatus
  if($('subtitleConfig')&&modal.open)$('subtitleConfig').textContent=v.hasSubtitleKey?'Manage key':'Connect'
@@ -1033,8 +1049,52 @@ function personalState(v){
 function dialogTitle(name,back='settings()'){
  return `<div class="row dialogTitle">${back?btn('',back,'clear','left','Back'):''}<h2>${esc(name)}</h2>${btn('','closeBox()','clear','close','Close')}</div>`
 }
+let captionDraft
+function captionSettings(){
+ captionDraft={...personal.captionStyle}
+ const c=captionDraft
+ const line=(title,id,field)=>`<div class="row ccLine"><label for="${id}" class="grow">${title}</label>${field}</div>`
+ const pick=(id,values)=>`<select id="${id}" onchange="captionPreview()">${options(values,c[id])}</select>`
+ function palette(id){
+  const colors=['#ffffff','#fff39b','#93e5ef','#79baff','#223044','#000000']
+  const names=['White','Yellow','Aqua','Blue','Navy','Black']
+  return `<div class="row ccPalette">${colors.map((v,n)=>`<button aria-label="${id==='text'?'Text':'Background'} · ${names[n]}" data-${id}="${v}" style="background:${v}" onclick="$('${id}').value='${v}';captionPreview()"></button>`).join('')}<input id="${id}" aria-label="Custom ${id} color" type="color" oninput="captionPreview()" value="${esc(c[id])}"></div>`
+ }
+ box(`<section id="captionEditor">${dialogTitle('Captions')}
+ <div class="ccScene"><span id="ccSample">The stars are out tonight.</span></div>
+ ${line('Font','font',pick('font',[['Helvetica','Helvetica'],['Georgia','Georgia'],['Menlo','Menlo']]))}
+ ${line('Text size','size',pick('size',[75,90,100,115,130,150].map(n=>[n,n+'%'])))}
+ ${line('Text color','text',palette('text'))}
+ ${line('Background','background',palette('background'))}
+ ${line('Background opacity','opacity',`<input type="range" min="0" max="100" step="5" id="opacity" value="${c.opacity}" oninput="captionPreview()"><output id="ccPercent"></output>`)}
+ <small id="ccHint" role="status"></small>
+ <div class="row actions">${btn('Reset','resetCaptions()','clear blue')}${btn('Cancel','settings()','push')}<button id="ccSave" class="primary" onclick="saveCaptions()">Save</button></div></section>`)
+ captionPreview()
+}
+function captionPreview(){
+ const c=captionDraft
+ for(const id of ['text','background','font','size','opacity'])c[id]=['size','opacity'].includes(id)?Number($(id).value):$(id).value
+ Object.assign($('ccSample').style,{fontFamily:c.font,fontSize:20*c.size/100+'px',color:c.text,background:c.background+Math.round(c.opacity*2.55).toString(16).padStart(2,'0'),textShadow:c.opacity<35?'0 1px 3px black':'none'})
+ for(const id of ['text','background'])for(const b of document.querySelectorAll('.ccPalette [data-'+id+']'))b.setAttribute('aria-pressed',String(c[id]===b.dataset[id]))
+ $('ccPercent').textContent=c.opacity+'%'
+ const hidden=c.text===c.background&&c.opacity>=90
+ $('ccSave').disabled=hidden
+ $('ccHint').textContent=hidden?'Choose different colors so captions stay readable.':'Reopen an active VLC video to see changes.'
+}
+function resetCaptions(){
+ for(const [id,value] of Object.entries(personal.captionDefaults)){
+   $(id).value=value;$(id).refresh?.()
+ }
+ captionPreview()
+}
+function saveCaptions(){
+ personal.captionStyle={...captionDraft}
+ send('captionStyle',{json:JSON.stringify(captionDraft)})
+ settings()
+}
+
 function betaLinks(){
- return [['Keyboard shortcuts','shortcutSettings()',''],['iCloud Drive','cloudSettings()',personal.cloud?'On':'Off'],['OpenSubtitles','subtitleSettings()',personal.subtitles?'On':'Off']].map(([title,action,detail])=>`<button onclick="${action}">${title}<small>${detail}</small>${icon('right')}</button>`).join('')
+ return [['Keyboard shortcuts','shortcutSettings()',''],['iCloud Drive','cloudSettings()',personal.cloud?'On':'Off'],['Captions','captionSettings()',personal.captionStyle?.size+'%'],['OpenSubtitles','subtitleSettings()',personal.subtitles?'On':'Off']].map(([title,action,detail])=>`<button onclick="${action}">${title}<small>${detail}</small>${icon('right')}</button>`).join('')
 }
 function cloudSettings(){
  box(`${dialogTitle('iCloud Drive')}
@@ -1636,11 +1696,11 @@ let software={current:'',latest:'',message:'',busy:false}
 function renderUpdate(){
  const row=$('softwareUpdate')
  if(!row)return
- row.innerHTML='<div class="grow">Relay 3.0.0 · Beta 1<small>Local beta · Automatic updates are off</small></div>'
+ row.innerHTML='<div class="grow">Relay 3.0.0 · Beta 2<small>Local beta · Automatic updates are off</small></div>'
 }
 function offerUpdate(){
  box(`<div id="updatePrompt"><h2>Relay ${esc(software.latest)} is available</h2>
-  <p id="updateText" role="status">You have Relay 3.0.0 · Beta 1. Installing the update restarts Relay and closes the player.</p>
+  <p id="updateText" role="status">You have Relay 3.0.0 · Beta 2. Installing the update restarts Relay and closes the player.</p>
   <div class="row actions">${btn('Later','closeBox()')}
    <button class="primary" id="installRelay" onclick="send('installUpdate')">Install and Restart</button>
   </div></div>`)

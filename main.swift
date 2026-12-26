@@ -414,6 +414,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
         emit("personalState",["source":current,"groups":String(decoding:(try? encode(groups)) ?? Data(),as:UTF8.self),
               "keys":RelayShortcuts.keys,"standard":RelayShortcuts.standard,"cloud":cloud.enabled,"cloudStatus":cloud.status,
               "subtitles":defaults.bool(forKey:"subtitleAuto"),"language":defaults.string(forKey:"subtitleLanguage") ?? "en",
+              "captionStyle":CaptionStyle.read(defaults).json,"captionDefaults":CaptionStyle().json,
               "hasSubtitleKey":defaults.bool(forKey:"subtitleConnected")])
     }
     var metadataClient:TMDB? {tmdb}
@@ -838,6 +839,15 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
         case "backupNow":backup(true)
         case "openCloud":
             if !NSWorkspace.shared.open(cloud.folder){notice("Enable iCloud Drive and run a backup first.")}
+        case "captionStyle":
+            guard let json=a["json"],let style=CaptionStyle.decode(json) else{return}
+            if style != CaptionStyle.read(defaults) {
+                defaults.set(style.json,forKey:CaptionStyle.preference)
+                NotificationCenter.default.post(name:CaptionStyle.changed,object:nil)
+                VLC.refreshCaptionStyle()
+                backup()
+            }
+            sendPreferences()
         case "subtitlePreferences":
             guard let lang=a["language"],lang.range(of:"^[a-z]{2}(-[a-z]{2})?$",options:.regularExpression) != nil else{return}
             defaults.set(lang,forKey:"subtitleLanguage");defaults.set(a["enabled"]=="true",forKey:"subtitleAuto");sendPreferences()

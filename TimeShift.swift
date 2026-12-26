@@ -100,7 +100,7 @@ final class LiveTimeShift {
             arguments += ["-i",source.isFileURL ? source.path:source.absoluteString,
                 "-map","0:V:0","-map","0:a:0?","-sn","-dn",
                 "-vf","scale=trunc(iw/2)*2:trunc(ih/2)*2","-pix_fmt","yuv420p",
-                "-c:v","libx264","-preset","ultrafast","-crf","22","-force_key_frames","expr:gte(t,n_forced*\(segmentSeconds))",
+                "-c:v","libx264","-a53cc","1","-preset","ultrafast","-crf","22","-force_key_frames","expr:gte(t,n_forced*\(segmentSeconds))",
                 "-c:a","aac","-b:a","384k","-ar","48000",
                 "-f","hls","-hls_time",String(segmentSeconds),"-hls_list_size",String(segmentCount),"-hls_delete_threshold","3",
                 "-hls_flags","delete_segments+independent_segments+temp_file+omit_endlist",
@@ -133,10 +133,54 @@ final class LiveTimeShift {
                let playlist=try? String(contentsOf:self.directory.appendingPathComponent("live.m3u8"),encoding:.utf8),
                playlist.components(separatedBy:"#EXTINF:").count>=4 {
                 timer.invalidate()
-                completion(URL(string:"http://127.0.0.1:\(port.rawValue)/live.m3u8"))
+                let entry=self.prepareCaptionPlaylist(playlist) ? "master.m3u8" : "live.m3u8"
+                completion(URL(string:"http://127.0.0.1:\(port.rawValue)/"+entry))
             }
         }
         return true
+    }
+
+    // AVFoundation discovers in-band CEA-608 via the HLS multivariant
+    // playlist. Advertise it only when a buffered segment has valid 608 data.
+    private func prepareCaptionPlaylist(_ playlist:String) -> Bool {
+        let names=playlist.split(whereSeparator:\.isNewline).filter {
+            $0.range(of:"^segment-[0-9]{9}\\.ts$",options:.regularExpression) != nil
+        }
+        let marker=Data([0xb5,0x00,0x31,0x47,0x41,0x39,0x34,0x03])
+        for name in names.suffix(3) {
+            let file=directory.appendingPathComponent(String(name))
+            guard let handle=try? FileHandle(forReadingFrom:file) else{continue}
+            defer {try? handle.close()}
+            guard let bytes=try? handle.read(upToCount:2*1024*1024) else{continue}
+            var offset=bytes.startIndex
+            while let region=bytes.range(of:marker,in:offset..<bytes.endIndex) {
+                let header=region.upperBound
+                offset=header
+                guard header+2<bytes.endIndex else{break}
+                let flags=bytes[header], packetCount=Int(flags & 0x1f)
+                guard flags & 0x40 != 0,packetCount>0 else{continue}
+                let first=header+2
+                for index in 0..<packetCount {
+                    let packet=first+index*3
+                    guard packet+2<bytes.endIndex else{break}
+                    let kind=bytes[packet]
+                    if kind==0xfc || kind==0xfd {
+                        return writeCaptionPlaylist()
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    private func writeCaptionPlaylist() -> Bool {
+        var lines=["#EXTM3U","#EXT-X-VERSION:6"]
+        lines.append(#"#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID="cc",NAME="CC1",DEFAULT=NO,AUTOSELECT=NO,INSTREAM-ID="CC1""#)
+        lines += ["#EXT-X-STREAM-INF:BANDWIDTH=32000000,CLOSED-CAPTIONS=\"cc\"","live.m3u8",""]
+        do {
+            try lines.joined(separator:"\n").write(to:directory.appendingPathComponent("master.m3u8"),atomically:true,encoding:.utf8)
+            return true
+        } catch {return false}
     }
 
     var isRunning:Bool{process.isRunning}
@@ -182,7 +226,7 @@ final class LiveTimeShift {
             content=recordingResource(name)
         } else {
             name=path
-            guard recordingResource==nil, name=="live.m3u8" || name.range(of:"^segment-[0-9]{9}\\.ts$",options:.regularExpression) != nil else {
+            guard recordingResource==nil, name=="master.m3u8" || name=="live.m3u8" || name.range(of:"^segment-[0-9]{9}\\.ts$",options:.regularExpression) != nil else {
                 send(connection,"404 Not Found",Data());return
             }
             content=try? Data(contentsOf:directory.appendingPathComponent(name))

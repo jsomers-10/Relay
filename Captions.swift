@@ -144,7 +144,128 @@ var playerAccent:NSColor{
     return c.brightnessComponent<0.55 ? c.blended(withFraction:0.5,of:.white) ?? c:c
 }
 
-final class RelayCaptions:NSObject {
+// All text renderers use the same palette and size scale. Keep the choices
+// finite so preferences can never introduce arbitrary VLC command options.
+struct CaptionStyle: Codable, Equatable {
+    var font = "Helvetica"
+    var size = 100
+    var text = "#ffffff"
+    var background = "#000000"
+    var opacity = 75
+    static let changed = Notification.Name("RelayCaptionStyleChanged")
+    static let preference = "captionStyle"
+    static func read(_ defaults:UserDefaults = .standard) -> Self {
+        guard let value=defaults.string(forKey:preference) else{return Self()}
+        return decode(value) ?? Self()
+    }
+    static func decode(_ string:String)->Self? {
+        guard let style=try? JSONDecoder().decode(Self.self,from:Data(string.utf8)),
+              ["Helvetica","Georgia","Menlo"].contains(style.font),
+              [75,90,100,115,130,150].contains(style.size),
+              (0...100).contains(style.opacity),
+              [style.text,style.background].allSatisfy({$0.range(of:"^#[0-9a-fA-F]{6}$",options:.regularExpression) != nil}),
+              style.text.lowercased() != style.background.lowercased() || style.opacity<90 else{return nil}
+        return style
+    }
+    var json:String {String(decoding:(try? JSONEncoder().encode(self)) ?? Data(),as:UTF8.self)}
+    private func rgb(_ value:String)->Int {Int(value.dropFirst(),radix:16) ?? 0}
+    func color(_ value:String,alpha:CGFloat=1)->NSColor {
+        let c=rgb(value)
+        return NSColor(srgbRed:CGFloat(c>>16)/255,green:CGFloat((c>>8)&255)/255,blue:CGFloat(c&255)/255,alpha:alpha)
+    }
+    var vlcOptions:[String] {
+        ["--text-renderer=freetype","--freetype-font="+font,"--freetype-monofont="+font,
+         "--freetype-color=\(rgb(text))","--freetype-opacity=255",
+         "--freetype-background-color=\(rgb(background))","--freetype-background-opacity=\(opacity*255/100)",
+         "--freetype-shadow-opacity=0","--freetype-outline-opacity=\(opacity < 35 ? 210:0)",
+         "--sub-text-scale=\(size)","--no-subsdec-formatted"]
+    }
+}
+
+struct StreamSubtitle:Equatable {
+    static func menu(_ tracks:[Self], live:Bool)->[Self] {
+        let numbered = #"(?i)\b(?:CC|closed[ -]?captions?)[ -]?(\d+)\b"#
+        if live {
+            let services=tracks.filter{$0.label.range(of:numbered,options:.regularExpression) != nil}
+            if !services.isEmpty {
+                guard let first=services.first(where:{$0.label.range(of:#"(?i)\b(?:CC|closed[ -]?captions?)[ -]?1\b"#,options:.regularExpression) != nil}) else{return []}
+                return [Self(id:first.id,label:"English")]
+            }
+        }
+        return tracks.map { track in
+            let name=track.label.trimmingCharacters(in:.whitespacesAndNewlines)
+            let language:String
+            if let range=name.range(of:#"\[[^\[\]]+\]"#,options:.regularExpression) {
+                language=String(name[range].dropFirst().dropLast())
+            } else {
+                language=name.replacingOccurrences(of:#"(?i)^track\s*\d+\s*[-–—:]\s*"#,with:"",options:.regularExpression)
+            }
+            let value=language.trimmingCharacters(in:.whitespacesAndNewlines)
+            let localized=value.range(of:#"^[a-zA-Z]{2,3}([-_][A-Za-z]{2,4})?$"#,options:.regularExpression) == nil ? nil :
+                Locale(identifier:"en").localizedString(forIdentifier:value.lowercased())
+            return Self(id:track.id,label:localized ?? (value.isEmpty ? name:value))
+        }
+    }
+
+    let id:Int32
+    let label:String
+}
+
+final class RelayCaptions:NSObject, AVPlayerItemLegibleOutputPushDelegate {
+    weak var nativeOutput:AVPlayerItemLegibleOutput?
+    func legibleOutput(_ output:AVPlayerItemLegibleOutput, didOutputAttributedStrings strings:[NSAttributedString], nativeSampleBuffers nativeSamples:[Any], forItemTime itemTime:CMTime) {
+        guard output === nativeOutput,streamTrack != nil else{return}
+        let lines=strings.map{$0.string.trimmingCharacters(in:.whitespacesAndNewlines)}.filter{!$0.isEmpty}
+        display(lines.joined(separator:"\n"))
+    }
+    private var appliedSize:CGFloat=0
+    private var style=CaptionStyle.read()
+    @objc private func refreshStyle(){
+        style=CaptionStyle.read()
+        panel.layer?.backgroundColor=style.color(style.background,alpha:CGFloat(style.opacity)/100).cgColor
+        label.textColor=style.color(style.text)
+        label.shadow=nil
+        if style.opacity<35 {
+            let shadow=NSShadow()
+            shadow.shadowColor=NSColor.black
+            shadow.shadowBlurRadius=3
+            shadow.shadowOffset=NSSize(width:0,height:-1)
+            label.shadow=shadow
+        }
+        appliedSize=0
+        resizeText()
+    }
+    @objc private func resizeText(){
+        let height=panel.superview?.bounds.height ?? 588
+        let points=max(13,min(68,round(height*0.042*CGFloat(style.size)/100)))
+        guard appliedSize != points else{return}
+        appliedSize=points
+        label.font=NSFont(name:style.font,size:points) ?? .systemFont(ofSize:points)
+    }
+    var selectStreamTrack:((Int32?)->Bool)?
+    var refreshStreamTracks:(()->Void)?
+    var canLeaveSubtitleBuffer:(()->Bool)?
+    var leaveSubtitleBuffer:(()->Void)?
+    private var streamTracks=[StreamSubtitle]()
+    private var streamTrack:StreamSubtitle?
+    private var menuPage:String?
+    var streamMenuVisible:Bool {menuPage=="subtitles"}
+
+    func resetStreamTracks(){
+        streamTrack=nil
+        updateStreamTracks([])
+        icon()
+    }
+
+    func updateStreamTracks(_ tracks:[StreamSubtitle]){
+        guard streamTracks != tracks else{return}
+        streamTracks=tracks
+        if streamMenuVisible && menuVisible {
+            dismiss()
+            showMenu("subtitles",refresh:false)
+        }
+    }
+
     let button=NSButton()
     let label=NSTextField(wrappingLabelWithString:"")
     let panel=NSView()
@@ -190,13 +311,15 @@ final class RelayCaptions:NSObject {
         }
         view.addSubview(panel)
         panel.wantsLayer=true
-        panel.layer?.cornerRadius=7
-        panel.layer?.backgroundColor=NSColor.black.withAlphaComponent(0.8).cgColor
+        panel.layer?.cornerRadius=3
         panel.addSubview(label)
         panel.translatesAutoresizingMaskIntoConstraints=false
         label.translatesAutoresizingMaskIntoConstraints=false
-        label.alignment = .center;label.textColor = .white
-        label.font = .systemFont(ofSize:24,weight:.medium)
+        label.alignment = .center
+        view.postsFrameChangedNotifications=true
+        NotificationCenter.default.addObserver(self,selector:#selector(resizeText),name:NSView.frameDidChangeNotification,object:view)
+        NotificationCenter.default.addObserver(self,selector:#selector(refreshStyle),name:CaptionStyle.changed,object:nil)
+        refreshStyle()
         label.maximumNumberOfLines=4
         label.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
         NSLayoutConstraint.activate([
@@ -216,12 +339,13 @@ final class RelayCaptions:NSObject {
         if temporary{clear=Timer.scheduledTimer(withTimeInterval:5,repeats:false){[weak self] _ in self?.display("")}}
     }
     func icon(){
-        let on = !cues.isEmpty || speech != nil || sleepUntil != nil || sleepAtEnd
+        let on = !cues.isEmpty || speech != nil || sleepUntil != nil || sleepAtEnd || streamTrack != nil
         button.image=NSImage(systemSymbolName:"gearshape",accessibilityDescription:"Player settings")
         button.contentTintColor=on ? playerAccent:.white
     }
     func stop(){
         dismiss()
+        if streamTrack != nil {_=selectStreamTrack?(nil);streamTrack=nil}
         subtitleTask?.cancel();subtitleTask=nil
         generation+=1;speech?.cancel();speech=nil;timer?.invalidate();timer=nil
         cues=[];language="";fileName="";display("");icon()
@@ -232,14 +356,16 @@ final class RelayCaptions:NSObject {
     func dismiss(){
         if let monitor=dismissMonitor{NSEvent.removeMonitor(monitor);dismissMonitor=nil}
         statsTask?.cancel();statsTask=nil
-        sheet?.removeFromSuperview();sheet=nil
+        sheet?.removeFromSuperview();sheet=nil;menuPage=nil
     }
     @objc func menu(){
         if menuVisible{dismiss();return}
         showMenu("main")
     }
-    private func showMenu(_ page:String){
+    private func showMenu(_ page:String,refresh:Bool=true){
         guard let host=panel.superview else{return}
+        menuPage=page
+        if page=="subtitles" && refresh {refreshStreamTracks?()}
         let scroll=NSScrollView()
         let backing=NSColor(calibratedRed:0.085,green:0.105,blue:0.14,alpha:1)
         scroll.drawsBackground=true;scroll.backgroundColor=backing
@@ -268,7 +394,7 @@ final class RelayCaptions:NSObject {
         }
         func rateLabel(_ rate:Float)->String { rate == 1 ? "Normal" : "\(rate)×" }
         if page == "main" {
-            let subtitle = !fileName.isEmpty ? fileName : (language.isEmpty ? "Off" : Locale.current.localizedString(forIdentifier:language) ?? language)
+            let subtitle = streamTrack?.label ?? (!fileName.isEmpty ? fileName : (language.isEmpty ? "Off" : Locale.current.localizedString(forIdentifier:language) ?? language))
             option("Subtitles   ·   "+subtitle,"subtitles",false)
             if let playbackRate { option("Playback speed   ·   "+rateLabel(playbackRate),"speed",false) }
             let remaining = sleepUntil.map { "\(max(1,Int(ceil($0.timeIntervalSinceNow/60)))) min left" } ?? "Off"
@@ -318,15 +444,29 @@ final class RelayCaptions:NSObject {
                     option("\(minutes) minutes","sleep-\(minutes)",false)
                 }
             default:
-                option("Captions off","off",speech==nil && cues.isEmpty)
+                option("Off","off",speech==nil && cues.isEmpty && streamTrack==nil)
+                func heading(_ name:String) {
+                    let label=NSTextField(labelWithString:"   "+name)
+                    label.textColor = .secondaryLabelColor
+                    label.font = .systemFont(ofSize:12,weight:.semibold)
+                    label.heightAnchor.constraint(equalToConstant:24).isActive=true
+                    stack.addArrangedSubview(label)
+                }
+                heading("From stream")
+                let buffered=canLeaveSubtitleBuffer?() == true
+                if streamTracks.isEmpty {
+                    heading(buffered ? "Buffer has no subtitle tracks":"No subtitle tracks available")
+                }
+                for track in streamTracks {
+                    option(track.label,"track-\(track.id)",streamTrack?.id==track.id)
+                }
+                if buffered {option("Watch live · Clear buffer","subtitle-live",false)}
+                heading("Other subtitles")
                 if let online {option(online.1,"online",fileName==online.1)}
                 let local = !fileName.isEmpty && fileName != online?.1
                 option(local ? fileName:"Open SRT or WebVTT…","file",local)
                 if #available(macOS 26,*) {
-                    let heading=NSTextField(labelWithString:"   Auto captions")
-                    heading.textColor = .secondaryLabelColor;heading.font = .systemFont(ofSize:12,weight:.semibold)
-                    heading.heightAnchor.constraint(equalToConstant:24).isActive=true
-                    stack.addArrangedSubview(heading)
+                    heading("Auto captions")
                     for id in languages{option(Locale.current.localizedString(forIdentifier:id) ?? id,id,language==id)}
                 }
             }
@@ -358,6 +498,13 @@ final class RelayCaptions:NSObject {
         if ["main","subtitles","speed","timer","statistics"].contains(key) {showMenu(key);return}
         if key.hasPrefix("rate-"),let step=Float(key.dropFirst(5)) {changeRate?(step/4);return}
         if key.hasPrefix("sleep-"),let minutes=Int(key.dropFirst(6)) {setSleep?(minutes);return}
+        if key.hasPrefix("track-"),let id=Int32(key.dropFirst(6)),let track=streamTracks.first(where:{$0.id==id}) {
+            stop()
+            if selectStreamTrack?(id) == true { streamTrack=track;icon() }
+            else {display("This subtitle track is unavailable.",temporary:true)}
+            return
+        }
+        if key=="subtitle-live"{leaveSubtitleBuffer?();return}
         if key=="off"{stop()}
         else if key=="online"{selectOnline()}
         else if key=="file"{openFile()}
@@ -365,7 +512,7 @@ final class RelayCaptions:NSObject {
     }
     func didSeek(){
         if !language.isEmpty{beginSpeech(language,afterSeek:true)}
-        else if !cues.isEmpty{display("")}
+        else if !cues.isEmpty || streamTrack != nil{display("")}
     }
     private func beginSpeech(_ id:String,afterSeek:Bool){
         guard #available(macOS 26,*) else{return}
@@ -390,6 +537,7 @@ final class RelayCaptions:NSObject {
         icon()
     }
     @objc func openFile(){
+        subtitleTask?.cancel();subtitleTask=nil
         guard let window=button.window else{return}
         let dialog=NSOpenPanel()
         dialog.allowedContentTypes=["srt","vtt"].compactMap{UTType(filenameExtension:$0)}
