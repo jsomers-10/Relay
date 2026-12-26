@@ -476,7 +476,7 @@ final class RelayCaptions:NSObject, AVPlayerItemLegibleOutputPushDelegate {
         NSLayoutConstraint.activate([scroll.widthAnchor.constraint(equalToConstant:304),height,
             scroll.heightAnchor.constraint(lessThanOrEqualTo:host.heightAnchor,constant:-84),
             scroll.trailingAnchor.constraint(equalTo:host.trailingAnchor,constant:-14),
-            button.superview===host ? scroll.topAnchor.constraint(equalTo:host.topAnchor,constant:58):scroll.bottomAnchor.constraint(equalTo:host.bottomAnchor,constant:-58)])
+            button.superview===host ? scroll.topAnchor.constraint(equalTo:host.topAnchor,constant:58):scroll.bottomAnchor.constraint(equalTo:host.bottomAnchor,constant:-72)])
         host.layoutSubtreeIfNeeded()
         stack.scrollToVisible(stack.arrangedSubviews.first!.frame)
         sheet=scroll

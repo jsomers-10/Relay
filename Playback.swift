@@ -193,14 +193,14 @@ func startMultiview(_ channels:[MediaItem],source:String) -> Bool {
 }
 
 func saveCurrentPlayback(){growingPlayer?.window?.close();Multiview.current?.close();activeTV?.checkpoint(closing:true);activeTV?.timeShift?.stop()}
-func playMedia(_ url: URL, title: String, metadata: [String:String], live:Bool = false, ticket:WatchTicket?=nil, upcoming:ArraySlice<MediaItem> = [], programEnd: ((Date)->Date?)? = nil) {
+func playMedia(_ url: URL, title: String, metadata: [String:String], live:Bool = false, ticket:WatchTicket?=nil, upcoming:ArraySlice<MediaItem> = [], programAt: ((Date)->Programme?)? = nil) {
     growingPlayer?.window?.close()
     activeTV?.window?.close()
     Multiview.current?.close()
     let tv = TVWindow(url, title, metadata,live)
     tv.ticket=ticket
     tv.upcoming=upcoming
-    tv.programEnd=programEnd
+    tv.programAt=programAt
     activeTV = tv
     tv.showWindow(nil)
     tv.window?.makeKeyAndOrderFront(nil)
@@ -211,12 +211,50 @@ private final class PlaybackSlider: NSSlider {
     private(set) var dragging = false
     var commit: (() -> Void)?
 
+    // Live values are milliseconds from the program start. VOD fills to the playhead.
+    var live = false
+    var available: ClosedRange<Double>? {
+        didSet { if oldValue != available { needsDisplay = true } }
+    }
+    private var track: NSRect {
+        NSRect(x:6, y:bounds.midY-2, width:max(0,bounds.width-12), height:4)
+    }
+    private func x(_ value:Double) -> CGFloat {
+        track.minX + track.width * min(1,max(0,value / max(1,maxValue)))
+    }
+    private var thumb:NSRect {
+        NSRect(x:x(doubleValue)-6,y:bounds.midY-6,width:12,height:12)
+    }
+    override func draw(_ dirtyRect:NSRect) {
+        let rail=NSBezierPath(roundedRect:track,xRadius:2,yRadius:2)
+        NSColor.white.withAlphaComponent(0.31).setFill()
+        rail.fill()
+        let fill=live ? available : 0...max(0,doubleValue)
+        if let fill {
+            let left=x(fill.lowerBound), width=x(fill.upperBound)-left
+            let rect=NSRect(x:left,y:track.minY,width:width,height:track.height)
+            (live ? NSColor(srgbRed:0.47,green:0.73,blue:1,alpha:1) : trackFillColor ?? .controlAccentColor).setFill()
+            NSBezierPath(roundedRect:rect,xRadius:min(width/2,2),yRadius:2).fill()
+        }
+        if maxValue>1 {
+            NSColor.white.setFill()
+            if live {
+                let marker=NSRect(x:thumb.midX-1.5,y:bounds.midY-7,width:3,height:14)
+                NSBezierPath(roundedRect:marker,xRadius:1.5,yRadius:1.5).fill()
+            } else {
+                NSBezierPath(ovalIn:thumb).fill()
+            }
+        }
+    }
+    func clamped(_ value:Double)->Double {
+        guard let limits=available else{return value}
+        return min(limits.upperBound,max(limits.lowerBound,value))
+    }
+
     override func mouseDown(with event: NSEvent) {
-        guard isEnabled, let window, let cell = cell as? NSSliderCell else { return }
-        // Keep the same track geometry while the preview label changes width.
-        let knob = cell.knobRect(flipped: isFlipped)
-        let track = cell.barRect(flipped: isFlipped)
-        let width = track.width - knob.width
+        guard isEnabled, let window else { return }
+        let knob=thumb
+        let width=track.width
         guard width > 0 else { return }
         let down = convert(event.locationInWindow, from: nil)
         let offset = knob.contains(down) ? down.x - knob.midX : 0
@@ -225,8 +263,8 @@ private final class PlaybackSlider: NSSlider {
         var current = event
         while true {
             let x = down.x + (current.locationInWindow.x - initialX) - offset
-            let fraction = min(1, max(0, (x - track.minX - knob.width / 2) / width))
-            doubleValue = minValue + fraction * (maxValue - minValue)
+            let fraction = min(1, max(0, (x - track.minX) / width))
+            doubleValue = clamped(minValue + fraction * (maxValue - minValue))
             if let action { sendAction(action, to: target) }
             guard current.type != .leftMouseUp,
                   let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) else { break }
@@ -371,13 +409,13 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     private let rewindButton=NSButton()
     private let forwardButton=NSButton()
     private var liveRange:CMTimeRange?
-    private var timeline: (start: Double, end: Double, updated: Double)?
+    private let spacer = NSView()
     private var sliderStart = 0.0
     private var bufferFailed=false
     private var closed=false
     let captions=RelayCaptions()
     private var sleepTimer: Timer?
-    var programEnd: ((Date)->Date?)?
+    var programAt: ((Date)->Programme?)?
     private var liveSleepEnd: Date?
     private var endLabel:String {
         live ? "End of program" : ticket?.item.kind == "series" ? "End of episode" : ticket == nil ? "End of recording" : "End of movie"
@@ -394,7 +432,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     }
     private func currentProgramEnd() -> Date? {
         let date = guideDate()
-        guard let end = programEnd?(date), end > date else{return nil}
+        guard let end = programAt?(date)?.end, end > date else{return nil}
         return end
     }
     private func stats() async -> PlaybackStats {
@@ -446,6 +484,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             view.isHidden=alpha==0 && fadeTo==0
         }
         apply(controls)
+        apply(seek)
         for type in [NSWindow.ButtonType.closeButton,.miniaturizeButton,.zoomButton]{
             guard let light=window?.standardWindowButton(type) else {continue}
             if normalWindow != nil && type != .closeButton {
@@ -527,7 +566,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             normalWindow = w
             let visible = w.screen?.visibleFrame ?? w.frame
             compactHidden = controls.arrangedSubviews.filter {
-                ![toggle,nextEpisode,seek,pip,captions.button,record].contains($0) && !$0.isHidden
+                ![toggle,nextEpisode,spacer,pip,captions.button,record].contains($0) && !$0.isHidden
             }
             compactHidden.forEach { $0.isHidden = true }
             controls.spacing = 8
@@ -844,7 +883,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         record.capture=nil
         guideOrigin=nil
         liveRange=nil
-        timeline=nil
+        seek.available=nil
         pendingSeek=nil
         lastSample=nil
         playing=false
@@ -886,7 +925,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         let content = window!.contentView!
         controls.wantsLayer=true
         controls.layer?.backgroundColor=NSColor.black.withAlphaComponent(0.86).cgColor
-        controls.edgeInsets=NSEdgeInsets(top:0,left:16,bottom:0,right:16)
+        controls.edgeInsets=NSEdgeInsets(top:20,left:16,bottom:0,right:16)
         controls.spacing = 12
         controls.orientation = .horizontal
         for view in [screenView,controls] {
@@ -927,9 +966,11 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         seek.commit = { [weak self] in self?.scrub() }
         seek.isEnabled = false
         seek.setAccessibilityLabel("Playback position")
-        controls.addArrangedSubview(seek)
-        seek.setContentHuggingPriority(.defaultLow, for:.horizontal)
-        seek.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
+        controls.addArrangedSubview(spacer)
+        seek.live=live
+        seek.maxValue=1
+        seek.translatesAutoresizingMaskIntoConstraints=false
+        content.addSubview(seek)
         button(NSButton(),"speaker.wave.2.fill","Mute or unmute",#selector(mute))
         volume.maxValue = 100
         volume.doubleValue = 80
@@ -985,7 +1026,12 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             controls.leadingAnchor.constraint(equalTo:content.leadingAnchor),
             controls.trailingAnchor.constraint(equalTo:content.trailingAnchor),
             controls.bottomAnchor.constraint(equalTo:content.bottomAnchor),
-            controls.heightAnchor.constraint(equalToConstant:48),
+            controls.heightAnchor.constraint(equalToConstant:64),
+            // The thumb extends six points past each end of the 16-point inset rail.
+            seek.leadingAnchor.constraint(equalTo:controls.leadingAnchor,constant:10),
+            seek.trailingAnchor.constraint(equalTo:controls.trailingAnchor,constant:-10),
+            seek.topAnchor.constraint(equalTo:controls.topAnchor),
+            seek.heightAnchor.constraint(equalToConstant:24),
             volume.widthAnchor.constraint(equalToConstant:88)
         ])
         installPrompts(content)
@@ -1252,8 +1298,14 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         let t = total > 0 ? min(total, position) : position
         prompts(t,total,state)
         seek.isEnabled = total > 0 && canSeek
-        seek.maxValue = Double(max(1,total))
-        seek.doubleValue = Double(t)
+        if live {
+            let seconds=Double(t)/1000
+            let bounds=seek.isEnabled ? 0...Double(total)/1000 : nil
+            updateTimeline(buffer:bounds,position:seconds,date:guideDate())
+        } else {
+            seek.maxValue = Double(max(1,total))
+            seek.doubleValue = Double(t)
+        }
         switch state {
         case 3,4:
             if !playing { adjust(); playing = true }
@@ -1269,27 +1321,32 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         let icon = state >= 4 ? "play.fill" : "pause.fill"
         toggle.image = NSImage(systemSymbolName:icon,accessibilityDescription:state >= 4 ? "Play" : "Pause")
     }
-    // HLS publishes the seekable window in whole segments. Advance the
-    // displayed bounds gradually, keeping the playhead on its media timestamp.
-    private func updateTimeline(start: Double, end: Double, position: Double) {
-        let now = CACurrentMediaTime()
-        var left = start
-        var right = end
-        if let previous = timeline, previous.end > start, previous.end <= end,
-           previous.start <= start, now - previous.updated < 1 {
-            let elapsed = now - previous.updated
-            func advance(_ value: Double, toward limit: Double) -> Double {
-                let gap = limit - value
-                // Catch up after delayed or batched playlist updates.
-                return min(limit, value + elapsed * max(1, gap / 3))
-            }
-            left = min(position, advance(previous.start, toward: start))
-            right = max(position, advance(previous.end, toward: end))
+    // Translate media seconds to guide time once, then use the same origin for
+    // drawing, drag previews and the committed seek, even across a guide rollover.
+    private func updateTimeline(buffer:ClosedRange<Double>?,position:Double,date:Date) {
+        let bounds:ClosedRange<Double>
+        if let show=programAt?(date),show.start<=date,date<show.end {
+            let start=position-show.start.distance(to:date)
+            bounds=start...(start+show.start.distance(to:show.end))
+        } else if let buffer {
+            bounds=buffer
+        } else {
+            seek.available=nil
+            seek.isEnabled=false
+            seek.maxValue=1
+            seek.doubleValue=0
+            return
         }
-        timeline = (left, right, now)
-        sliderStart = left
-        seek.maxValue = max(1, (right - left) * 1000)
-        seek.doubleValue = (position - left) * 1000
+        sliderStart=bounds.lowerBound
+        seek.maxValue=max(1,(bounds.upperBound-sliderStart)*1000)
+        seek.doubleValue=(position-sliderStart)*1000
+        seek.available=buffer.flatMap { range -> ClosedRange<Double>? in
+            let lower=max(sliderStart,range.lowerBound)
+            let upper=min(bounds.upperBound,range.upperBound)
+            guard upper>lower else{return nil}
+            return ((lower-sliderStart)*1000)...((upper-sliderStart)*1000)
+        }
+        seek.isEnabled=seek.available != nil
     }
 
     private func updateLive(_ player:AVPlayer,_ item:AVPlayerItem){
@@ -1299,7 +1356,8 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         let paused=player.timeControlStatus == .paused
         toggle.image=NSImage(systemSymbolName:paused ? "play.fill":"pause.fill",accessibilityDescription:paused ? "Play":"Pause")
         guard let range=liveRange else{
-            seek.isEnabled=false;liveButton.isEnabled=false
+            updateTimeline(buffer:nil,position:0,date:guideDate())
+            liveButton.isEnabled=false
             rewindButton.isEnabled=false;forwardButton.isEnabled=false
             status.stringValue=item.status == .failed ? "Buffer unavailable":"Buffering live TV…"
             return
@@ -1310,9 +1368,14 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         let position = max(start, displayedPosition(current.isFinite ? current : start))
         let offset=max(0,end-position)
         if record.recording == nil { record.isEnabled = true }
-        seek.isEnabled=true
         seek.toolTip="Rewind or fast-forward within the live TV buffer"
-        updateTimeline(start: start, end: max(end, position), position: position)
+        let date:Date
+        if let timestamp=item.currentDate(),current.isFinite {
+            date=timestamp.addingTimeInterval(position-current)
+        } else {
+            date=guideOrigin?.addingTimeInterval(position) ?? Date()
+        }
+        updateTimeline(buffer:start...max(start,end-1),position:position,date:date)
         liveButton.isEnabled=true
         rewindButton.isEnabled=true;forwardButton.isEnabled=true
         liveButton.contentTintColor=offset<=7 && !paused ? playerAccent : .secondaryLabelColor
@@ -1375,7 +1438,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             return
         }
         guard let p = player, let v = VLC.shared else {return}
-        if v.state(p) >= 5 { playMedia(url,title:window?.title ?? "",metadata:metadata,live:live,ticket:ticket.map{WatchTicket($0.source,$0.item)},upcoming:upcoming,programEnd:programEnd) }
+        if v.state(p) >= 5 { playMedia(url,title:window?.title ?? "",metadata:metadata,live:live,ticket:ticket.map{WatchTicket($0.source,$0.item)},upcoming:upcoming,programAt:programAt) }
         else { v.pause(p) }
     }
     @objc func expand() { window?.toggleFullScreen(nil) }
@@ -1393,35 +1456,37 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     @objc func nativeJump(){captions.didSeek()}
     @objc func scrub() {
         guard !closed else { return }
+        if live {
+            guard seek.isEnabled,seek.available != nil else{return}
+            seek.doubleValue=seek.clamped(seek.doubleValue)
+            let target=sliderStart+seek.doubleValue/1000
+            if let range=liveRange {
+                if seek.dragging {
+                    let delay=max(0,range.end.seconds-target)
+                    status.stringValue=delay<=1 ? "Live":"−"+clock(Int64(delay*1000))
+                } else {
+                    seekLive(to:target)
+                }
+                return
+            }
+            if timeShift != nil {return}
+        }
         if seek.dragging {
             let time = Int64(seek.doubleValue)
             let duration = Int64(seek.maxValue)
-            if let range = liveRange {
-                let delay = max(0, range.end.seconds - sliderStart - seek.doubleValue / 1000)
-                status.stringValue = time >= duration ? "Live" : "−" + clock(Int64(delay * 1000))
-            } else {
-                status.stringValue = clock(time)+" / "+clock(duration)
-            }
+            status.stringValue = clock(time)+" / "+clock(duration)
             return
         }
         mouseActivity()
-        if liveRange != nil {
-            if seek.doubleValue >= seek.maxValue {
-                jumpLive()
-            } else {
-                seekLive(to: sliderStart + seek.doubleValue / 1000)
-            }
-            return
-        }
         lastPicture = nil
         silentDeadline = nil
         ticket?.manualSeek()
-        let seconds = seek.doubleValue / 1000
+        let seconds = (live ? sliderStart : 0) + seek.doubleValue / 1000
         pendingSeek = (seconds, CACurrentMediaTime() + 2)
         lastSample = nil
         native?.seek(to:CMTime(seconds:seconds,preferredTimescale:600), toleranceBefore:.zero, toleranceAfter:.zero)
         if let p=player {
-            VLC.shared?.seek(p,Int64(seek.doubleValue))
+            VLC.shared?.seek(p,Int64(seconds * 1000))
             captions.didSeek()
         }
     }

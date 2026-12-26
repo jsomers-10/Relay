@@ -103,7 +103,7 @@ final class LiveTimeShift {
                 "-c:v","libx264","-a53cc","1","-preset","ultrafast","-crf","22","-force_key_frames","expr:gte(t,n_forced*\(segmentSeconds))",
                 "-c:a","aac","-b:a","384k","-ar","48000",
                 "-f","hls","-hls_time",String(segmentSeconds),"-hls_list_size",String(segmentCount),"-hls_delete_threshold","3",
-                "-hls_flags","delete_segments+independent_segments+temp_file+omit_endlist",
+                "-hls_flags","delete_segments+independent_segments+temp_file+omit_endlist+program_date_time",
                 "-hls_segment_filename",directory.appendingPathComponent("segment-%09d.ts").path,
                 directory.appendingPathComponent("live.m3u8").path]
             process.arguments=arguments

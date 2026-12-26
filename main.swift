@@ -1264,8 +1264,8 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                     if i.kind=="live",i.logo.isEmpty{i.logo=s.guide.logo(for:i)}
                     let channel=i
                     if op=="download"{self.beginDownload(i,u)}
-                    else{playMedia(u,title:self.branding.display(i,key).title,metadata:i.metadata,live:i.kind=="live",ticket:WatchTicket(key,i,restart:a["restart"]=="true"),upcoming:upcoming,programEnd:{ [weak owner=self] date in
-                        owner?.sources.first(where:{$0.id==key})?.guide.schedule(for:channel).first(where:{$0.start<=date && date<$0.end})?.end
+                    else{playMedia(u,title:self.branding.display(i,key).title,metadata:i.metadata,live:i.kind=="live",ticket:WatchTicket(key,i,restart:a["restart"]=="true"),upcoming:upcoming,programAt:{ [weak owner=self] date in
+                        owner?.sources.first(where:{$0.id==key})?.guide.schedule(for:channel).first(where:{$0.start<=date && date<$0.end})
                     })}
                 }
             }

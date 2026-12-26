@@ -1,6 +1,6 @@
 # Relay
 
-## 3.0.0 Beta 4
+## 3.0.0 Beta 5
 
 Quit the stable app with **⌘Q** before opening **Relay Beta**. Both copies use the same local library, Keychain and recording schedules. Stop active recordings and downloads before switching. Automatic updates are disabled for this local beta.
 
@@ -64,6 +64,8 @@ Relay opens on **Home**. Use **Live TV**, **Movies** or **TV shows** to browse t
 
 ## Time-shifting live TV
 
+The timeline spans the program at your playback position. The white marker shows where you are. The blue section shows the available buffer inside that program. Dragging outside it stops at the nearest available point. Choose **Live** to return to the broadcast. During gaps in the guide, the bar spans the available buffer.
+
 In **Settings → General → Live TV time-shifting**, choose **Off** for direct playback or a buffer of 5, 15, 30, 60, 90 or 120 minutes. The default is two hours. Relay remembers your choice and applies it when you next open a channel. With time-shifting enabled, FFmpeg builds a temporary buffer. Allow a few seconds for the initial buffer. Pause and resume with the play button or Space. Drag the timeline or use the 15-second rewind and forward buttons (Left and Right Arrow). Click **Live** to resume near the live broadcast. The delay indicator shows how far behind live you are. Changing channels or closing the player clears the buffer. FFmpeg must be installed and sufficient temporary disk space must be available. If the buffer cannot start, Relay falls back to direct playback.
 
 ## Recording live TV
@@ -87,7 +89,7 @@ Choose **Settings → General → Live TV layout** to switch between Guide and L
 
 Use **⌘K** or the magnifying glass next to Downloads to search all playlists. In a library dropdown, type the start of a name or navigate with the arrow keys. Escape closes the dropdown.
 
-## Playback settings in Relay 3.0.0 Beta 4
+## Playback settings in Relay 3.0.0 Beta 5
 
 Open the gear just left of Picture in Picture. Choose a playback speed from 0.5× to 2× for movies, episodes and recordings. The sleep timer stops playback after 5 to 120 minutes and continues across automatic episode changes. Select Off to cancel it.
 

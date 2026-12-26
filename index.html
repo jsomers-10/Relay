@@ -1840,11 +1840,11 @@ let software={current:'',latest:'',message:'',busy:false}
 function renderUpdate(){
  const row=$('softwareUpdate')
  if(!row)return
- row.innerHTML='<div class="grow">Relay 3.0.0 · Beta 4<small>Local beta · Automatic updates are off</small></div>'
+ row.innerHTML='<div class="grow">Relay 3.0.0 · Beta 5<small>Local beta · Automatic updates are off</small></div>'
 }
 function offerUpdate(){
  box(`<div id="updatePrompt"><h2>Relay ${esc(software.latest)} is available</h2>
-  <p id="updateText" role="status">You have Relay 3.0.0 · Beta 4. Installing the update restarts Relay and closes the player.</p>
+  <p id="updateText" role="status">You have Relay 3.0.0 · Beta 5. Installing the update restarts Relay and closes the player.</p>
   <div class="row actions">${btn('Later','closeBox()')}
    <button class="primary" id="installRelay" onclick="send('installUpdate')">Install and Restart</button>
   </div></div>`)
