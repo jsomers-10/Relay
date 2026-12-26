@@ -1,8 +1,8 @@
 # Relay
 
-## 3.0.0 Beta 6
+## 3.0.0
 
-Quit the stable app with **⌘Q** before opening **Relay Beta**. Both copies use the same local library, Keychain and recording schedules. Stop active recordings and downloads before switching. Automatic updates are disabled for this local beta.
+Relay checks for updates at launch. To check manually, open **Settings → Playback → Check for Updates**.
 
 - **Guide** · Use the arrow keys to browse channels and programs. Return opens a program and Escape returns to the listing. Switching tabs keeps your place in each playlist during the session. Choose **Now** to jump back to the current broadcast.
 - **Live player** · With time-shifting enabled, the blue line shows the available buffer. Hover or drag to preview the target time and delay. Choose **Go live** to catch up.
@@ -93,7 +93,7 @@ Choose **Settings → Live TV → Live TV layout** to switch between Guide and L
 
 Use **⌘K** or the magnifying glass next to Downloads to search all playlists. In a library dropdown, type the start of a name or navigate with the arrow keys. Escape closes the dropdown.
 
-## Playback settings in Relay 3.0.0 Beta 6
+## Playback settings in Relay 3.0.0
 
 Open the gear just left of Picture in Picture. Choose a playback speed from 0.5× to 2× for movies, episodes and recordings. The sleep timer stops playback after 5 to 120 minutes and continues across automatic episode changes. Select Off to cancel it.
 
