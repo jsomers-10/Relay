@@ -814,7 +814,12 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                     let d=try encode(v)
                     let json=String(decoding:d,as:UTF8.self)
                     DispatchQueue.main.async { if self.current==key && request==self.revision { self.emit("library",["json":json,"id":key,"revision":String(request)]) } }
-                  }catch{DispatchQueue.main.async {if request==self.revision{self.notice(error.localizedDescription)}}}
+                  } catch {
+                    DispatchQueue.main.async {
+                        guard request==self.revision,self.current==key else{return}
+                        self.emit("libraryFailed",["message":error.localizedDescription])
+                    }
+                  }
                 }
             } else {showing="";filter=[:];emit("library")}
         }

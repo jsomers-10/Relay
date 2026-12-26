@@ -528,7 +528,7 @@ dialog:has(#channelMenu){width:380px;padding:18px}
 .sourceRow .guideError{color:#ffc2ad}
 </style>
 <header id="head"><div id="leading"></div><div id="trailing"></div></header>
-<main id="main"></main>
+<main id="main"><div id="home" class="scroll"><section><div class="starter" role="status">Opening Relay…</div></section></div></main>
 
 <dialog id="modal"></dialog><div id="toast" role="status"></div>
 <script>
@@ -629,6 +629,7 @@ function setView(k){
  if($('viewSetting'))$('viewSetting').innerHTML=viewButtons()
  if(data&&kind=='live')render()
 }
+let awaitingLibrary=true,libraryLoadError=''
 let homeOpen=true,recordingsOpen=false,recent=[],recorded=[],rawID='',descToken=0
 Object.assign(paths,{
  home:'M3 10l9-7 9 7v10H15v-7H9v7H3z',
@@ -1053,6 +1054,7 @@ function tmdbReady({token,json}){
  }
 }
 function home(){
+ if(awaitingLibrary)return
  const focusWatch=watchOpen&&$('watchFind')===document.activeElement,caret=$('watchFind')?.selectionStart
  const previous=$('home'),y=previous?.scrollTop||0
  const liveX=$('last')?.scrollLeft||0
@@ -1063,7 +1065,8 @@ function home(){
  const routes=`<div class="routes">${nav.map(([key,title])=>`<button onclick="${data?"tab('"+key+"')":"edit()"}">${icon(key)}${title}${icon('right')}</button>`).join('')}</div>`
  if(data)html+=routes
  if(!data){
-  html=state.sources.length?'<div class="starter"><h2>Opening your playlist…</h2></div>':
+  html=libraryLoadError?
+   `<div class="starter"><h2>Couldn’t open your playlist</h2><p role="alert">${esc(libraryLoadError)}</p><div class="row">${btn('Retry','retryLibrary()','primary')}${btn('Manage playlists',"settings('Playlists')")}</div></div>`:
    `<div class="starter"><h1>Welcome to Relay</h1><p>Choose a playlist file or link, or open a single live stream.</p><div class="row">${btn('Add playlist','edit()','primary','add')}${btn('Open direct stream','edit(false,{direct:true})','','play')}</div></div>`
  }else{
   html+='<h2>Continue watching</h2>'+(vod.length?'<div id="continue">'+vod.map(resumeCard).join('')+'</div>':'<p>Your movies and episodes will appear here when you start watching.</p>')
@@ -1502,7 +1505,21 @@ function channels({revision,offset,json}){
  if(restoreTab)restorePosition()
  if(keyboardPosition)moveGuideFocus()
 }
+function libraryFailed({message}){
+ if(data){notice({message});return}
+ awaitingLibrary=false
+ libraryLoadError=message
+ home()
+}
+function retryLibrary(){
+ awaitingLibrary=true
+ libraryLoadError=''
+ $('main').innerHTML='<div id="home" class="scroll"><section><div class="starter" role="status">Opening playlist…</div></section></div>'
+ send('choose',{id:state.active})
+}
 function library(v){
+ awaitingLibrary=false
+ libraryLoadError=''
  const shelfY=document.querySelector(".shelf")?.scrollTop||0
  const same=active==v.id && !!data
  if(!same){multi=null;userPicked=false;kind='live';group=query='';day=0;selected=program=null}
