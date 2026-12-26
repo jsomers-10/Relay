@@ -1105,17 +1105,20 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                     guard self.tmdb === client else{return}
                     let json=result.flatMap {try? encode($0)}.map{String(decoding:$0,as:UTF8.self)} ?? ""
                     self.emit("tmdbReady",["token":token,"json":json])
-                    if let show=result, show.type=="tv",a["show"]=="true",
-                       let season=Int(a["season"] ?? ""), season>=0,
-                       let episodes=try? await client.episodes(show:show.id,season:season),
-                       self.tmdb === client,let payload=try? encode(episodes) {
-                        self.emit("seasonReady",["token":token,"json":String(decoding:payload,as:UTF8.self)])
-                    }
                 }
             }
             Task { @MainActor in
                 let text=await VODDescriptions.shared.description(for:item,source:s.url,show:a["show"]=="true")
                 self.emit("descriptionReady",["token":token,"text":text])
+            }
+        case "seasonDetails":
+            guard let client=tmdb,let token=a["token"],
+                  let show=Int(a["show"] ?? ""),show>0,
+                  let season=Int(a["season"] ?? ""),season>=0 else{return}
+            Task { @MainActor in
+                guard let episodes=try? await client.episodes(show:show,season:season),
+                      self.tmdb === client,let payload=try? encode(episodes) else{return}
+                self.emit("seasonReady",["token":token,"json":String(decoding:payload,as:UTF8.self)])
             }
         case "scheduleRecording","scheduleSeries":
             if let src, let item=a["item"], let start=Double(a["start"] ?? "") {

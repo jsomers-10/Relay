@@ -1020,6 +1020,10 @@ function tmdbReady({token,json}){
  const plot=$('synopsis'),target=$('tmdbInfo')
  if(!modal.open||!target||!plot||plot.dataset.token!==token||!json)return
  const t=JSON.parse(json),{item,series,position}=vodContext
+ if(series&&t.type==='tv'){
+  vodContext.tmdbShowID=t.id
+  requestSeasonDetails()
+ }
  const episode=item.kind==='series'&&!series
  if(t.overview){plot.textContent=t.overview;plot.hidden=false;plot.dataset.tmdb='true'}
  if(t.year&&!episode)vodYears.set(item.id,t.year)
@@ -1114,7 +1118,7 @@ function describe(i,show=false){
  target.dataset.token=token
  target.dataset.key=favoriteID(i)
  target.textContent=(!show&&i.description)||'Loading description…'
- send('description',{id:active,item:i.id,show:String(show),season:$('season')?.value||'',token})
+ send('description',{id:active,item:i.id,show:String(show),token})
 }
 function descriptionReady({token,text}){
  const target=$('synopsis')
@@ -2213,8 +2217,19 @@ function openItem(n,season){
  }
  const seasons=[...new Set(episodes.map(e=>e.season))].sort((a,b)=>a-b)
  season=seasons.includes(+season)?+season:seasons[0]
- const list=episodes.filter(e=>e.season==season).sort((a,b)=>a.episode-b.episode)
- const rows=list.map(e=>{
+ const episodeRows=`<div class="vodSeasons"><select aria-label="Season" id="season">${options(seasons.map(s=>[s,s===0?'Specials':'Season '+s]),season)}</select><small class="push" id="seasonCount" aria-live="polite"></small></div><div id="seasonEpisodes"></div>`
+ vodDialog(i,{series:true,episodes:episodeRows,season,parent:n,primary:seriesAction(episodes)})
+ const picker=$('season')
+ picker.onchange=()=>showSeason(episodes,Number(picker.value))
+ showSeason(episodes,season)
+}
+let seasonSerial=0
+function showSeason(episodes,season){
+ vodContext.season=season
+ vodContext.byNumber.clear()
+ const list=episodes.filter(e=>e.season===season).sort((a,b)=>a.episode-b.episode)
+ $('seasonCount').textContent=list.length+' episode'+(list.length===1?'':'s')
+ $('seasonEpisodes').innerHTML=list.map(e=>{
   const ref=(data.page?'episodeItems':'data.items')+'['+e.index+']',point=findPoint(e)
   const progress=point?.duration?Math.min(100,point.position*100/point.duration):0
   const thumb=art({title:String(e.episode||'–')},useTMDB()?'':e.cover||e.logo,useTMDB()).replace('</span>',`<span class="seen" style="width:${progress}%"></span></span>`)
@@ -2222,11 +2237,17 @@ function openItem(n,season){
   <div class="grow"><strong>${esc(episodeName(e))}</strong><small>${esc(subTitle(e))}</small><p>${esc(e.description)}</p></div>
   ${stars.has(favoriteID(e,true))?'<span class="blue">'+icon('star')+'</span>':''}${icon('right')}</button>`
  }).join('')
- const episodeRows=`<div class="vodSeasons"><select aria-label="Season" id="season" onchange="openItem(${n},this.value)">${options(seasons.map(s=>[s,s===0?'Specials':'Season '+s]),season)}</select><small class="push">${list.length} episode${list.length===1?'':'s'}</small></div>${rows}`
- vodDialog(i,{series:true,episodes:episodeRows,season,parent:n,primary:seriesAction(episodes)})
+ requestSeasonDetails()
+}
+function requestSeasonDetails(){
+ const {tmdbShowID,season}=vodContext
+ if(!tmdbShowID||season==null)return
+ const token=String(++seasonSerial)
+ vodContext.seasonToken=token
+ send('seasonDetails',{show:String(tmdbShowID),season:String(season),token})
 }
 function seasonReady({token,json}){
- if(!modal.open||!$('season')||$('synopsis')?.dataset.token!==token)return
+ if(!modal.open||!$('seasonEpisodes')||vodContext?.seasonToken!==token)return
  const lookup=new Map(JSON.parse(json).map(e=>[e.number,e]))
  vodContext.byNumber=lookup
  for(const row of modal.querySelectorAll('.vodEpisode')){
