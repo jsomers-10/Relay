@@ -1,15 +1,14 @@
 # Relay
 
-## 3.0.0 Beta 2
+## 3.0.0 Beta 3
 
 Quit the stable app with **⌘Q** before opening **Relay Beta**. Both copies use the same local library, Keychain and recording schedules. Stop active recordings and downloads before switching. Automatic updates are disabled for this local beta.
 
 - **Live TV** · Right-click a channel or use the group button beside the group picker. Create a group, add the selected channel and use the arrows to reorder groups or their members.
 - **Program details → Record series** · Record matching airings on that channel, including reruns. Relay checks new guide entries after each EPG refresh. Manage the series or skip individual airings in **Home → Recordings**. Select Play after the first few recording segments are ready to watch without stopping capture.
-- **Movies and TV shows** · Details use playlist or TMDB artwork, genres, named episodes and cast and crew credits when available. Select a person for a biography, filmography and matches in your playlists.
+- **Movies and TV shows** · Details use your selected artwork source, genres, named episodes and cast and crew credits when available. Select a person for a biography, filmography and matches in your playlists.
 - **Player settings** · Playback statistics show resolution, bitrate, video and audio codecs, frame rate and dropped frames. A dash indicates an unavailable measurement. The sleep timer can stop at the end of a movie, episode or current guide program. Delayed live playback uses the time-shifted position.
 - **Settings → Keyboard shortcuts** · Click a binding and press a new combination. Escape cancels. The default recording shortcut is **R** in a live player.
-- **Settings → OpenSubtitles** · Connect TMDB and supply an OpenSubtitles API key. Select a language to load matching captions by default. The player caches timed tracks locally for reuse. A title match may use a different cut of the video. Local subtitle files and speech recognition remain available.
 - **Settings → iCloud Drive** · Finished video copies go to **Relay/Recordings** by year. Settings, favorites, Watchlist and personal groups go to **Relay/Backups/Latest** and **Relay/Backups/Daily**. Local originals stay on the Mac. These JSON snapshots exclude playlist URLs and credentials. They are tied to the original playlist identifiers. Turning off backups leaves previous copies in place.
 
 Open Relay.app and choose **Add playlist**. Enter a name and a link or browse for a local file. Leave the guide override blank to use automatic detection. You can supply your own XMLTV or XMLTV.gz link or file instead. The optional Public TV.m3u sample contains three free broadcaster links. To use it, choose Browse beside the M3U field, select the file, and leave the XMLTV field blank.
@@ -41,6 +40,8 @@ Each channel uses a separate connection. Check your provider’s simultaneous st
 ## TMDB
 
 Choose **Settings → General → TMDB → Connect** and enter your own [TMDB API Read Access Token or v3 API key](https://www.themoviedb.org/settings/api). Relay verifies it and saves it in macOS Keychain. Relay retrieves the key at launch, even if its preferences were reset. Updating or reinstalling the app leaves the login Keychain item in place. On the first upgrade from an older version, macOS may ask **RelayKeychain** to access the existing TMDB item. Choose **Always Allow** for that item to remember the decision. Choosing **Allow** grants access once. If access was denied or your keychain was locked, open **Settings → General → TMDB → Reconnect TMDB** after unlocking it. You don’t need a new TMDB key. Only **Disconnect** removes the saved item. Watchlist works without TMDB.
+
+With **Settings → General → TMDB artwork** on (the default), Relay sends visible movie and show titles, years or IDs to TMDB while browsing. Missing matches and disconnected accounts show placeholders. Turn this off to use playlist artwork. Live channel logos are unchanged.
 
 When connected, opening a movie, show or episode looks up its poster, overview, rating, genres, runtime and cast where available. When TMDB supplies a trailer, click **Trailer** to open YouTube or Vimeo in your browser. Select the TMDB rating to open the corresponding title on TMDB. Relay sends the title or TMDB ID and relevant year, season and episode numbers. Results are cached in memory. If a match is ambiguous or unavailable, Relay keeps the playlist details. See the [TMDB API usage and attribution requirements](https://developer.themoviedb.org/docs/faq).
 
@@ -84,7 +85,7 @@ Choose **Settings → General → Live TV layout** to switch between Guide and L
 
 Use **⌘K** or the magnifying glass next to Downloads to search all playlists. In a library dropdown, type the start of a name or navigate with the arrow keys. Escape closes the dropdown.
 
-## Playback settings in Relay 3.0.0 Beta 2
+## Playback settings in Relay 3.0.0 Beta 3
 
 Open the gear just left of Picture in Picture. Choose a playback speed from 0.5× to 2× for movies, episodes and recordings. The sleep timer stops playback after 5 to 120 minutes and continues across automatic episode changes. Select Off to cancel it.
 

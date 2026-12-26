@@ -113,8 +113,18 @@ dt{color:var(--sub)}dd{margin:0 0 8px}
 .star.marked svg{fill:currentColor}
 .tile{min-width:0;position:relative}
 .tile .poster{width:100%}
-.tile>.star{position:absolute;right:8px;top:8px;background:#101620d9;opacity:0}
-.tile:hover>.star,.tile>.star:focus-visible,.tile>.star.marked{opacity:1}
+.poster:hover{background:transparent}
+.tile{display:grid;grid-template-columns:minmax(0,1fr) 28px 28px;align-content:start}
+.tile .poster{grid-column:1/-1;grid-row:1}
+.tile .poster .ell{line-height:28px;margin-right:60px}
+.tile .star,.tile .book.compact{grid-row:1;align-self:start;width:28px;height:28px;background:transparent;z-index:1}
+.tile .star{grid-column:2}
+.tile .book.compact{grid-column:3}
+.tile .star:hover,.tile .book:hover{background:var(--panel);color:var(--blue)}
+.tile{container-type:inline-size}
+.tile .star,.tile .book.compact{margin-top:calc(150cqw + 8px)}
+.tile .poster small{display:block;overflow:hidden;text-overflow:ellipsis}
+
 .job{padding:16px 0;border-top:1px solid var(--line)}
 .job small{display:block;margin-top:4px;color:var(--sub);font-variant-numeric:tabular-nums}.job progress{width:100%;display:block;height:6px;accent-color:var(--blue);margin:8px 0}
 
@@ -348,8 +358,8 @@ dialog:has(#preferences) > .actions{z-index:2;position:sticky;bottom:-24px;backg
 .station.multiOn small{color:var(--blue)}
 @media(max-width:960px){#multiBar{padding:12px 16px 0}#tools{gap:6px}#tools .choice{max-width:144px}}
 .book.compact{width:36px;height:36px;padding:0}
-.tile>.book{position:absolute;left:8px;top:8px;background:#101620e8;opacity:0}
-.tile:hover>.book,.tile>.book:focus-visible,.tile>.book[aria-pressed=true]{opacity:1}
+
+
 .book[aria-pressed=true]{color:var(--blue)}
 .book[aria-pressed=true] svg{fill:currentColor}
 #tmdbSettings{margin:16px 0 20px;padding-bottom:16px;border-bottom:1px solid var(--line)}
@@ -662,13 +672,13 @@ function watchRecent(n,restart=false){
 function resumeCard(i){
  const n=recent.indexOf(i)
  if(i.recommended){
-  return `<article class="resumeCard"><button onclick="watchRecent(${n})" class="playCard">${seriesArt(i)}
+  return `<article class="resumeCard"><button onclick="watchRecent(${n})" class="playCard">${vodArt(i)}
   <div class="grow"><small class="ell">${esc(subTitle(i))}</small><h3>${esc(vodTitle(i))}</h3>
   <div class="ell meta">${esc(sourceName(i.source))}</div><div class="row blue">${icon('play')}Play next episode</div></div></button></article>`
  }
  const ratio=i.duration?Math.min(100,100*i.position/i.duration):0
  const left=i.duration?runtime(Math.max(0,i.duration-i.position))+' left':runtime(i.position)+' watched'
- return `<article class="resumeCard"><button onclick="watchRecent(${n})" class="playCard" title="${esc(vodTitle(i))} · ${esc(subTitle(i))} · Resume at ${runtime(i.position)}">${i.kind==='series'?seriesArt(i):art(i)}<div class="grow"><small class="ell">${esc(subTitle(i))}</small><h3>${esc(vodTitle(i))}</h3><div class="ell meta">${esc(sourceName(i.source))}</div>${i.description?'<p class="homePlot">'+esc(i.description)+'</p>':''}<div class="track"><div style="width:${ratio}%"></div></div><div class="row blue">${icon('play')}${left}</div></div></button><button class="restart clear" onclick="watchRecent(${n},true)" aria-label="Start over" title="Start over">${icon('reload')}</button></article>`
+ return `<article class="resumeCard"><button onclick="watchRecent(${n})" class="playCard" title="${esc(vodTitle(i))} · ${esc(subTitle(i))} · Resume at ${runtime(i.position)}">${vodArt(i)}<div class="grow"><small class="ell">${esc(subTitle(i))}</small><h3>${esc(vodTitle(i))}</h3><div class="ell meta">${esc(sourceName(i.source))}</div>${i.description?'<p class="homePlot">'+esc(i.description)+'</p>':''}<div class="track"><div style="width:${ratio}%"></div></div><div class="row blue">${icon('play')}${left}</div></div></button><button class="restart clear" onclick="watchRecent(${n},true)" aria-label="Start over" title="Start over">${icon('reload')}</button></article>`
 }
 function recordingAction(action,n){
  const item=recorded[n]
@@ -727,7 +737,62 @@ function recordingList(){
 }
 let watchOpen=false,watchItems=[],pendingSaved=null,watchFilter='all'
 const tmdbArt=new Map()
-const posterKey=(source,key)=>JSON.stringify([source,key])
+const useTMDB=()=>state.tmdbArtwork!==false
+let posterSerial=0
+const visibleArt=new Set(),pendingArt=new Map()
+function vodArt(i){
+ if(!useTMDB())return i.kind==='series'?seriesArt(i):art(i)
+ const m=i.metadata||{},series=i.kind==='series',name=(series&&i.show)||i.title
+ const explicit=series?(m['tmdb-show-id']||m['series-tmdb-id']):(m['tmdb-id']||m.tmdb_id||m.tmdb)
+ const key=JSON.stringify({name,kind:i.kind,year:String(m.year||i.year||m['release-year']||''),explicit:String(explicit||'')})
+ return art({title:name},tmdbArt.get(key),true).replace('class="art"','class="art" data-poster="'+esc(key)+'"')
+}
+function loadPosters(){
+ if(!state.tmdb||!useTMDB())return
+ for(const el of visibleArt){
+  if(pendingArt.size>=4)break
+  const key=el.dataset.poster
+  if(!el.isConnected||tmdbArt.has(key)||[...pendingArt.values()].includes(key))continue
+  const token=String(++posterSerial)
+  pendingArt.set(token,key)
+  send('poster',{token,...JSON.parse(key)})
+ }
+}
+function posterReady({token,url}){
+ const key=pendingArt.get(token)
+ if(!key)return
+ pendingArt.delete(token)
+ if(!state.tmdb||!useTMDB())return
+ if(tmdbArt.size>=2000)tmdbArt.delete(tmdbArt.keys().next().value)
+ tmdbArt.set(key,url)
+ if(url)for(const el of document.querySelectorAll('[data-poster]')){
+  if(el.dataset.poster!==key||el.querySelector('img'))continue
+  const image=new Image()
+  image.alt='';image.onerror=()=>image.remove();image.src=url
+  el.append(image)
+ }
+ loadPosters()
+}
+const posterObserver=new IntersectionObserver(entries=>{
+ for(const {target,isIntersecting} of entries){
+  if(isIntersecting&&target.isConnected)visibleArt.add(target)
+  else visibleArt.delete(target)
+ }
+ loadPosters()
+})
+new MutationObserver(records=>{
+ for(const record of records)for(const node of record.addedNodes){
+  if(node.nodeType!==1)continue
+  if(node.matches('[data-poster]'))posterObserver.observe(node)
+  node.querySelectorAll('[data-poster]').forEach(el=>posterObserver.observe(el))
+ }
+ for(const el of visibleArt)if(!el.isConnected)visibleArt.delete(el)
+}).observe(document.body,{subtree:true,childList:true})
+function toggleArtwork(){
+ state.tmdbArtwork=!useTMDB()
+ send('tmdbArtwork',{enabled:String(useTMDB())})
+ tmdbState({connected:state.tmdb,unavailable:state.tmdbUnavailable,quiet:true})
+}
 function watchlistState({json}){
  watchItems=JSON.parse(json)
  if(homeOpen)home()
@@ -769,11 +834,11 @@ function filterWatch(){
   const origin=sourceName(source),year=i.metadata.year||''
   if(q&&![name,origin,year].join(' ').toLowerCase().includes(q))return ''
   count++
-  const cover=tmdbArt.get(posterKey(source,key))||i.seriesPoster||i.cover
+
   const type=i.kind==='series'?'TV show':'Movie'
   const title=vodTitle(i)
   const date=year||name.match(/[\[(]((?:19|20)\d{2})[\])]$/)?.[1]
-  const artwork=art({...i,title:'',id:''},cover).replace('<span class="art">',`<span class="art"><span class="fallback">${icon(i.kind)}${esc(title)}</span>`)
+  const artwork=useTMDB()?vodArt(i):art({...i,title:'',id:''},i.seriesPoster||i.cover).replace('<span class="art">',`<span class="art"><span class="fallback">${icon(i.kind)}${esc(title)}</span>`)
   return `<article><button class="poster" onclick="send('openSaved',{entry:watchItems[${n}].id})" title="${esc(name)}">
   ${artwork}<span class="watchName ell">${esc(title)}</span>
   <small class="ell">${esc([type,date].filter(Boolean).join(' · '))}</small>
@@ -800,12 +865,14 @@ function tmdbSettings(){
  <div class="row"><div class="grow">TMDB · ${state.tmdb?'Connected':state.tmdbUnavailable?'Keychain access needed':'Not connected'}</div>
  ${state.tmdb?btn('Disconnect',"send('tmdbDisconnect')"):state.tmdbUnavailable?btn('Reconnect TMDB',"send('tmdbConnect')"):btn('Get API key',"send('tmdbSetup')",'clear')+btn('Connect',"send('tmdbConnect')")}</div>
  <p>${state.tmdbUnavailable?'Relay couldn’t read your key. Unlock your login keychain, then reconnect and allow access. Relay hasn’t removed your key.':'Get posters, ratings, cast and descriptions when you open a movie, show or episode. Relay uses your key from macOS Keychain.'}</p>
+ <div class="row"><span class="grow">TMDB artwork</span><button role="switch" aria-label="TMDB artwork" aria-checked="${useTMDB()}" onclick="toggleArtwork()">${useTMDB()?'On':'Off'}</button></div>
+ <p>When on, Relay looks up visible movies and shows by title, year or ID. Unmatched titles and disconnected accounts show placeholders. Turn off to use playlist artwork.</p>
  <div class="row credits"><img alt="TMDB" width="80" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOnhsaW5rPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hsaW5rIiB2aWV3Qm94PSIwIDAgMjczLjQyIDM1LjUyIj48ZGVmcz48c3R5bGU+LmNscy0xe2ZpbGw6dXJsKCNsaW5lYXItZ3JhZGllbnQpO308L3N0eWxlPjxsaW5lYXJHcmFkaWVudCBpZD0ibGluZWFyLWdyYWRpZW50IiB5MT0iMTcuNzYiIHgyPSIyNzMuNDIiIHkyPSIxNy43NiIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPjxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iIzkwY2VhMSIvPjxzdG9wIG9mZnNldD0iMC41NiIgc3RvcC1jb2xvcj0iIzNjYmVjOSIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzAwYjNlNSIvPjwvbGluZWFyR3JhZGllbnQ+PC9kZWZzPjx0aXRsZT5Bc3NldCAzPC90aXRsZT48ZyBpZD0iTGF5ZXJfMiIgZGF0YS1uYW1lPSJMYXllciAyIj48ZyBpZD0iTGF5ZXJfMS0yIiBkYXRhLW5hbWU9IkxheWVyIDEiPjxwYXRoIGNsYXNzPSJjbHMtMSIgZD0iTTE5MS44NSwzNS4zN2g2My45QTE3LjY3LDE3LjY3LDAsMCwwLDI3My40MiwxNy43aDBBMTcuNjcsMTcuNjcsMCwwLDAsMjU1Ljc1LDBoLTYzLjlBMTcuNjcsMTcuNjcsMCwwLDAsMTc0LjE4LDE3LjdoMEExNy42NywxNy42NywwLDAsMCwxOTEuODUsMzUuMzdaTTEwLjEsMzUuNDJoNy44VjYuOTJIMjhWMEgwdjYuOUgxMC4xWm0yOC4xLDBINDZWOC4yNWguMUw1NS4wNSwzNS40aDZMNzAuMyw4LjI1aC4xVjM1LjRoNy44VjBINjYuNDVsLTguMiwyMy4xaC0uMUw1MCwwSDM4LjJaTTg5LjE0LjEyaDExLjdhMzMuNTYsMzMuNTYsMCwwLDEsOC4wOCwxLDE4LjUyLDE4LjUyLDAsMCwxLDYuNjcsMy4wOCwxNS4wOSwxNS4wOSwwLDAsMSw0LjUzLDUuNTIsMTguNSwxOC41LDAsMCwxLDEuNjcsOC4yNSwxNi45MSwxNi45MSwwLDAsMS0xLjYyLDcuNTgsMTYuMywxNi4zLDAsMCwxLTQuMzgsNS41LDE5LjI0LDE5LjI0LDAsMCwxLTYuMzUsMy4zNywyNC41MywyNC41MywwLDAsMS03LjU1LDEuMTVIODkuMTRabTcuOCwyOC4yaDRhMjEuNjYsMjEuNjYsMCwwLDAsNS0uNTVBMTAuNTgsMTAuNTgsMCwwLDAsMTEwLDI2YTguNzMsOC43MywwLDAsMCwyLjY4LTMuMzUsMTEuOSwxMS45LDAsMCwwLDEtNS4wOCw5Ljg3LDkuODcsMCwwLDAtMS00LjUyLDkuMTcsOS4xNywwLDAsMC0yLjYzLTMuMThBMTEuNjEsMTEuNjEsMCwwLDAsMTA2LjIyLDhhMTcuMDYsMTcuMDYsMCwwLDAtNC42OC0uNjNoLTQuNlpNMTMzLjA5LjEyaDEzLjJhMzIuODcsMzIuODcsMCwwLDEsNC42My4zMywxMi42NiwxMi42NiwwLDAsMSw0LjE3LDEuMyw3Ljk0LDcuOTQsMCwwLDEsMywyLjcyLDguMzQsOC4zNCwwLDAsMSwxLjE1LDQuNjUsNy40OCw3LjQ4LDAsMCwxLTEuNjcsNSw5LjEzLDkuMTMsMCwwLDEtNC40MywyLjgyVjE3YTEwLjI4LDEwLjI4LDAsMCwxLDMuMTgsMSw4LjUxLDguNTEsMCwwLDEsMi40NSwxLjg1LDcuNzksNy43OSwwLDAsMSwxLjU3LDIuNjIsOS4xNiw5LjE2LDAsMCwxLC41NSwzLjIsOC41Miw4LjUyLDAsMCwxLTEuMiw0LjY4LDkuMzIsOS4zMiwwLDAsMS0zLjEsM0ExMy4zOCwxMy4zOCwwLDAsMSwxNTIuMzIsMzVhMjIuNSwyMi41LDAsMCwxLTQuNzMuNWgtMTQuNVptNy44LDE0LjE1aDUuNjVhNy42NSw3LjY1LDAsMCwwLDEuNzgtLjIsNC43OCw0Ljc4LDAsMCwwLDEuNTctLjY1LDMuNDMsMy40MywwLDAsMCwxLjEzLTEuMiwzLjYzLDMuNjMsMCwwLDAsLjQyLTEuOEEzLjMsMy4zLDAsMCwwLDE1MSw4LjZhMy40MiwzLjQyLDAsMCwwLTEuMjMtMS4xM0E2LjA3LDYuMDcsMCwwLDAsMTQ4LDYuOWE5LjksOS45LDAsMCwwLTEuODUtLjE4aC01LjNabTAsMTQuNjVoN2E4LjI3LDguMjcsMCwwLDAsMS44My0uMiw0LjY3LDQuNjcsMCwwLDAsMS42Ny0uNywzLjkzLDMuOTMsMCwwLDAsMS4yMy0xLjMsMy44LDMuOCwwLDAsMCwuNDctMS45NSwzLjE2LDMuMTYsMCwwLDAtLjYyLTIsNCw0LDAsMCwwLTEuNTgtMS4xOCw4LjIzLDguMjMsMCwwLDAtMi0uNTUsMTUuMTIsMTUuMTIsMCwwLDAtMi4wNS0uMTVoLTUuOVoiLz48L2c+PC9nPjwvc3ZnPg=="><small>Credits · This product uses the TMDB API but is not endorsed or certified by TMDB.</small></div></section>`
 }
 function tmdbState({connected,unavailable=false,quiet=false}){
  state.tmdbUnavailable=unavailable
  state.tmdb=connected
- tmdbArt.clear()
+ tmdbArt.clear();pendingArt.clear()
  if($('tmdbSettings'))$('tmdbSettings').outerHTML=tmdbSettings()
  if(homeOpen)home()
  else if(kind!=='live')shelf()
@@ -861,14 +928,14 @@ function vodDialog(i,{series=false,episodes='',season=null,parent=0}={}){
  const title=episode?episodeName(i):vodTitle(i)
  const back=episode?btn('','openItem('+(data.page?episodeParent:i.index)+','+i.season+')','','left','Back to episodes'):''
  const actions=series?'':btn(point?'Resume '+runtime(point.position):'Play','play('+ref+')','primary','play')+(point?btn('Start over','play('+ref+',true)','','reload'):'')
- const cover=tmdbArt.get(posterKey(active,favoriteID(i)))
- const extra=[...new Set([i.logo,i.cover,i.seriesPoster].filter(Boolean))]
+
+ const extra=useTMDB()?[]:[...new Set([i.logo,i.cover,i.seriesPoster].filter(Boolean))]
  const prior=vodContext
  const matched=episode&&prior?.series&&prior.item.show===i.show&&prior.season===i.season?prior.byNumber.get(i.episode):null
- vodContext={item:i,series,parent,season,request:0,byNumber:new Map(),images:backdrop(i),fallback:[matched?.still,i.cover,i.seriesPoster,i.logo].filter(v=>/^(https?:|data:image\/)/i.test(v))}
+ vodContext={item:i,series,parent,season,request:0,byNumber:new Map(),images:useTMDB()?[]:backdrop(i),fallback:useTMDB()?[matched?.still]:[matched?.still,i.cover,i.seriesPoster,i.logo].filter(v=>/^(https?:|data:image\/)/i.test(v))}
  box(`<article id="vodDetail"><section class="vodHero">
  <div class="row vodNav">${back}<span class="push"></span>${btn('','closeBox()','','close','Close')}</div>
- ${cover?art(i,cover):i.kind==='series'?seriesArt(i):art(i)}
+ ${vodArt(i)}
  <div class="grow">
  ${episode?`<span class="eyebrow">${esc(vodTitle(i))} · ${esc(subTitle(i))}</span>`:''}
  <h2>${esc(matched?.title||title)}</h2>
@@ -917,7 +984,7 @@ function tmdbReady({token,json}){
   trailer.onclick=()=>send('trailer',t.trailer)
   $('vodTrailer').append(trailer)
  }
- setBackdrop(t.backdrop)
+ if(useTMDB())setBackdrop(t.backdrop)
  $('vodCredits').innerHTML=(t.cast.length?`<div class="vodPeople"><h3>Cast</h3>${creditStrip(t.cast)}</div>`:'')+(t.crew.length?`<details><summary>Crew · ${t.crew.length}</summary>${creditStrip(t.crew)}</details>`:'')
  if(series&&(t.cast.length||t.crew.length)){
   const jump=document.createElement('button')
@@ -931,8 +998,9 @@ function tmdbReady({token,json}){
   modal.querySelectorAll('.vodRail').forEach((el,n)=>el.scrollLeft=position.railY[n]||0)
   modal.scrollTop=position.scroll
  }
- if(t.image){
-  tmdbArt.set(posterKey(active,plot.dataset.key),t.image)
+ if(useTMDB()&&t.image){
+  const key=modal.querySelector(".vodHero>.art")?.dataset.poster
+  if(key)tmdbArt.set(key,t.image)
   const old=modal.querySelector('.vodHero>.art')
   if(!homeOpen){
    const tile=Array.from(document.querySelectorAll('.tile .book')).find(b=>b.dataset.book===plot.dataset.key)
@@ -1039,11 +1107,11 @@ function personalState(v){
  personal={...v,groups:JSON.parse(v.groups),captionStyle:JSON.parse(v.captionStyle),captionDefaults:JSON.parse(v.captionDefaults)}
  personalSource=v.source
  if($('cloudReport'))$('cloudReport').textContent=v.cloudStatus
- if($('subtitleConfig')&&modal.open)$('subtitleConfig').textContent=v.hasSubtitleKey?'Manage key':'Connect'
- if($('subtitleChoice')&&modal.open){
-   $('subtitleChoice').disabled=!v.hasSubtitleKey
-   $('subtitleChoice').textContent=v.subtitles?'Turn off':'Turn on'
- }
+
+
+
+
+
  if($('betaLinks'))$('betaLinks').innerHTML=betaLinks()
 }
 function dialogTitle(name,back='settings()'){
@@ -1094,7 +1162,7 @@ function saveCaptions(){
 }
 
 function betaLinks(){
- return [['Keyboard shortcuts','shortcutSettings()',''],['iCloud Drive','cloudSettings()',personal.cloud?'On':'Off'],['Captions','captionSettings()',personal.captionStyle?.size+'%'],['OpenSubtitles','subtitleSettings()',personal.subtitles?'On':'Off']].map(([title,action,detail])=>`<button onclick="${action}">${title}<small>${detail}</small>${icon('right')}</button>`).join('')
+ return [['Keyboard shortcuts','shortcutSettings()',''],['iCloud Drive','cloudSettings()',personal.cloud?'On':'Off'],['Captions','captionSettings()',personal.captionStyle?.size+'%']].map(([title,action,detail])=>`<button onclick="${action}">${title}<small>${detail}</small>${icon('right')}</button>`).join('')
 }
 function cloudSettings(){
  box(`${dialogTitle('iCloud Drive')}
@@ -1110,22 +1178,22 @@ function setCloud(){
  send('cloudPreference',{enabled:String(personal.cloud)})
  cloudSettings()
 }
-function subtitleSettings(){
- const languages=['en','es','fr','de','it','ja','ko','hi','ar','pt','pt-br','nl','sv','no','da','fi','pl','tr','ru','uk','zh','zh-tw','el','he','ro','cs','hu','id','vi','th','fa','bn','ta']
- const labels=new Intl.DisplayNames(['en'],{type:'language'})
- box(`${dialogTitle('OpenSubtitles')}
- <div class="row prefRow"><b class="grow">API key</b><button id="subtitleConfig" onclick="send('subtitleSetup')">${personal.hasSubtitleKey?'Manage key':'Connect'}</button></div>
- <label for="subtitleLang">Preferred subtitle language</label>
- <select id="subtitleLang" onchange="setSubtitle(false)">${options(languages.map(l=>[l,labels.of(l)]),personal.language)}</select>
- <div class="row prefRow"><span class="grow">Show matching subtitles by default</span><button id="subtitleChoice" onclick="setSubtitle(true)" ${personal.hasSubtitleKey?'':'disabled'}>${personal.subtitles?'Turn off':'Turn on'}</button></div>
- <p>Relay uses the TMDB title ID, season and episode to find a matching subtitle file. Turn captions off or switch tracks in the player.</p>
- <p>${state.tmdb?'TMDB connected.':'Connect TMDB in General first.'} You’ll also need an OpenSubtitles API key. Download limits apply.</p>${btn('Get an API key',"send('subtitleWebsite')",'clear blue')}`)
-}
-function setSubtitle(toggle){
- if(toggle)personal.subtitles=!personal.subtitles
- personal.language=$('subtitleLang').value
- send('subtitlePreferences',{enabled:String(personal.subtitles),language:personal.language})
-}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 const commandNames={playPause:'Play or pause',back:'Skip back',forward:'Skip forward',fullscreen:'Full screen',pip:'Picture in Picture',record:'Start or stop recording',home:'Home',live:'Live TV',movie:'Movies',series:'TV shows',search:'Search',settings:'Settings'}
 let learning=null
 function shortcutSettings(){
@@ -1264,6 +1332,8 @@ function closeBox(){
 }
 function box(html){
  const opening=!modal.open
+ const previous=opening?null:modal.getBoundingClientRect()
+ modal.getAnimations().forEach(animation=>animation.cancel())
  clearTimeout(closingDialog)
  stopPreview();cancelLearn();document.body.append($('toast'));closePicker()
  modal.classList.remove('leaving','arrive','first')
@@ -1271,7 +1341,13 @@ function box(html){
  if(opening){modal.showModal();modal.classList.add('first')}
  modal.scrollTop=0
  void modal.offsetWidth
- modal.classList.add('arrive')
+ if(opening)modal.classList.add('arrive')
+ else if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
+  const next=modal.getBoundingClientRect()
+  const timing={duration:200,easing:'cubic-bezier(.22,.75,.25,1)'}
+  modal.animate([{transform:`scale(${previous.width/next.width},${previous.height/next.height})`},{transform:'none'}],timing)
+  for(const child of modal.children)child.animate([{opacity:0,transform:'translateY(4px)'},{opacity:1,transform:'none'}],timing)
+ }
  updateGrip()
 }
 modal.oncancel=e=>{e.preventDefault();closeBox()}
@@ -1611,7 +1687,7 @@ function peopleResults({token,error,people,page,more,actor,movies,works}){
 }
 function searchResultRows(){
  return searchHits.map((hit,n)=>`<button class="${hit.kind==='live'?'channel':''}" onclick="chooseHit(${n})">
- ${art({title:hit.title,id:hit.id},hit.image)}<span class="grow ell">${esc(hit.kind==='live'?hit.title:cleanTitle(hit.title,hit.year))}<small class="ell">${esc([searchKinds[hit.kind],sourceName(hit.source),hit.reason].filter(Boolean).join(' · '))}</small></span></button>`).join('')
+ ${hit.kind==='live'||!useTMDB()?art({title:hit.title,id:hit.id},hit.image):vodArt(hit)}<span class="grow ell">${esc(hit.kind==='live'?hit.title:cleanTitle(hit.title,hit.year))}<small class="ell">${esc([searchKinds[hit.kind],sourceName(hit.source),hit.reason].filter(Boolean).join(' · '))}</small></span></button>`).join('')
 }
 function chooseHit(n){
  clearTimeout(peopleTimer)
@@ -1696,11 +1772,11 @@ let software={current:'',latest:'',message:'',busy:false}
 function renderUpdate(){
  const row=$('softwareUpdate')
  if(!row)return
- row.innerHTML='<div class="grow">Relay 3.0.0 · Beta 2<small>Local beta · Automatic updates are off</small></div>'
+ row.innerHTML='<div class="grow">Relay 3.0.0 · Beta 3<small>Local beta · Automatic updates are off</small></div>'
 }
 function offerUpdate(){
  box(`<div id="updatePrompt"><h2>Relay ${esc(software.latest)} is available</h2>
-  <p id="updateText" role="status">You have Relay 3.0.0 · Beta 2. Installing the update restarts Relay and closes the player.</p>
+  <p id="updateText" role="status">You have Relay 3.0.0 · Beta 3. Installing the update restarts Relay and closes the player.</p>
   <div class="row actions">${btn('Later','closeBox()')}
    <button class="primary" id="installRelay" onclick="send('installUpdate')">Install and Restart</button>
   </div></div>`)
@@ -1742,8 +1818,8 @@ function seriesArt(i){
  const cover=i.seriesPoster||explicit||(i.seriesPoster==null?i.cover:'')
  return art({title:i.show||i.title,cover,logo:'',id:''})
 }
-function art(i,url=''){
- const urls=[...new Set([url,i.cover,i.logo,data?.logos?.[i.id]].filter(src=>/^(https?:|data:image\/)/i.test(src)))]
+function art(i,url='',exclusive=false){
+ const urls=[...new Set((exclusive?[url]:[url,i.cover,i.logo,data?.logos?.[i.id]]).filter(src=>/^(https?:|data:image\/)/i.test(src)))]
  const src=urls.shift()
  return `<span class="art">${esc((i.title||'').split(/\s+/).filter(w=>/^[\p{L}\p{N}]/u.test(w)).slice(0,2).map(w=>w[0]).join('').toUpperCase())}${src?`<img loading="lazy" src="${esc(src)}" data-fallback="${esc(JSON.stringify(urls))}" onerror="nextImage(this)" alt="">`:''}</span>`
 }
@@ -1942,7 +2018,7 @@ function shelf(){
  if(!shows.has(key))shows.set(key,[])
  shows.get(key).push(i)
  }
- $('content').innerHTML=`<div class="shelf scroll">${Array.from(shows.values()).map(([i])=>`<div class="tile"><button class="poster" onclick="openItem(${i.index})">${tmdbArt.has(posterKey(active,favoriteID(i)))?art(i,tmdbArt.get(posterKey(active,favoriteID(i)))):i.kind=="series"?seriesArt(i):art(i)}<div class="ell">${esc(vodTitle(i))}</div><small>${esc(i.metadata.year||(group&&group!=starGroup?i.group:''))}</small>${i.kind=='movie'&&i.description?'<span class="summary">'+esc(i.description)+'</span>':''}</button>${fav(i)}${bookmark(i,true)}</div>`).join('')}</div>`
+ $('content').innerHTML=`<div class="shelf scroll">${Array.from(shows.values()).map(([i])=>`<div class="tile"><button class="poster" onclick="openItem(${i.index})">${vodArt(i)}<div class="ell">${esc(vodTitle(i))}</div><small>${esc(i.metadata.year||(group&&group!=starGroup?i.group:''))}</small>${i.kind=='movie'&&i.description?'<span class="summary">'+esc(i.description)+'</span>':''}</button>${fav(i)}${bookmark(i,true)}</div>`).join('')}</div>`
 }
 function openItem(n,season){
  const i=data.items[n]
@@ -1959,7 +2035,7 @@ function openItem(n,season){
  const rows=list.map(e=>{
   const ref=(data.page?'episodeItems':'data.items')+'['+e.index+']',point=findPoint(e)
   const progress=point?.duration?Math.min(100,point.position*100/point.duration):0
-  const thumb=art({title:String(e.episode||'–')},e.cover||e.logo).replace('</span>',`<span class="seen" style="width:${progress}%"></span></span>`)
+  const thumb=art({title:String(e.episode||'–')},useTMDB()?'':e.cover||e.logo,useTMDB()).replace('</span>',`<span class="seen" style="width:${progress}%"></span></span>`)
   return `<button class="vodEpisode" data-number="${e.episode}" onclick="details(${ref})">${thumb}
   <div class="grow"><strong>${esc(episodeName(e))}</strong><small>${esc(subTitle(e))}</small><p>${esc(e.description)}</p></div>
   ${stars.has(favoriteID(e,true))?'<span class="blue">'+icon('star')+'</span>':''}${icon('right')}</button>`
@@ -1977,7 +2053,7 @@ function seasonReady({token,json}){
   row.querySelector('strong').textContent=ep.title
   if(ep.overview)row.querySelector('p').textContent=ep.overview
   if(ep.runtime)row.querySelector('small').textContent+=' · '+ep.runtime+' min'
-  if(ep.still){
+  if(useTMDB()&&ep.still){
    const image=new Image(),artwork=row.querySelector('.art')
    image.alt='';image.loading='lazy'
    const old=artwork.querySelector('img')

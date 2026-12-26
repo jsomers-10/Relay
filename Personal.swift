@@ -41,7 +41,7 @@ final class RelayCloud {
     let drive:URL
     private let baseline:[String:Any]=["hours":0,"guideView":"grid","channelPreviews":true,"showUpNext":true,
         "timeShiftMinutes":120,"fastDownloads":false,"relayAccent":"#79baff","shortcuts":RelayShortcuts.standard,
-        "subtitleLanguage":"en","subtitleAuto":false,CaptionStyle.preference:CaptionStyle().json]
+        "tmdbArtwork":true,CaptionStyle.preference:CaptionStyle().json]
     private var task:DispatchWorkItem?
     private(set) var status="Preparing iCloud Drive…"
     var changed:((String)->Void)?

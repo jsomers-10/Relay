@@ -149,6 +149,33 @@ actor TMDB {
         return episodes
     }
 
+    private func match(_ type:String,_ name:String,_ year:String) async throws -> JSON? {
+        let dateKey = type == "tv" ? "first_air_date":"release_date"
+        let titleKey = type == "tv" ? "name":"title"
+        var params = ["query":name,"include_adult":"false"]
+        if !year.isEmpty {params[type == "tv" ? "first_air_date_year":"primary_release_year"] = year}
+        let rows = try await get("search/"+type,params)["results"] as? [JSON] ?? []
+        let matches = rows.filter { row in
+            let names = [row[titleKey],row["original_"+titleKey]].compactMap{$0 as? String}
+            return names.contains{PosterIndex.simplified($0)==PosterIndex.simplified(name)} &&
+                (year.isEmpty || String((row[dateKey] as? String ?? "").prefix(4)) == year)
+        }
+        guard matches.count == 1 else{return nil}
+        return matches[0]
+    }
+
+    func poster(_ item:MediaItem) async throws -> String {
+        guard let (name,year)=Self.searchTitle(item) else{return ""}
+        let type=item.kind=="series" ? "tv":"movie"
+        let row:JSON?
+        if let id=item.metadata[type=="tv" ? "tmdb-show-id":"tmdb-id"].flatMap(Int.init),id>0 {
+            row=try await get("\(type)/\(id)")
+        } else {
+            row=try await match(type,name,year)
+        }
+        return Self.image(row?["poster_path"],size:"w500")
+    }
+
     func lookup(_ item:MediaItem, show:Bool) async throws -> TMDBInfo? {
         guard ["series","movie"].contains(item.kind),let (name,year) = Self.searchTitle(item) else{return nil}
         let type = item.kind == "series" ? "tv":"movie"
@@ -157,24 +184,13 @@ actor TMDB {
             item.metadata["tmdb-id"] ?? item.metadata["tmdb_id"] ?? item.metadata["tmdb"]
         let key = [type,name,year,explicit ?? "",episode ? "\(item.season)/\(item.episode)":"show"].joined(separator:"\n")
         if let hit = cache[key] {return hit}
-        let dateKey = type == "tv" ? "first_air_date":"release_date"
-        let titleKey = type == "tv" ? "name":"title"
         // Episode requests reuse the show's match and metadata. The guest list,
         // episode title and still are specific to the numbered episode.
         let series = episode ? try await lookup(item,show:true) : nil
         if episode && series==nil {return nil}
         var id = series?.id ?? explicit.flatMap(Int.init)
         if id == nil {
-            var params = ["query":name,"include_adult":"false"]
-            if !year.isEmpty {params[type == "tv" ? "first_air_date_year":"primary_release_year"] = year}
-            let rows = try await get("search/"+type,params)["results"] as? [JSON] ?? []
-            let matches = rows.filter { row in
-                let names = [row[titleKey],row["original_"+titleKey]].compactMap{$0 as? String}
-                return names.contains{PosterIndex.simplified($0)==PosterIndex.simplified(name)} &&
-                    (year.isEmpty || String((row[dateKey] as? String ?? "").prefix(4)) == year)
-            }
-            guard matches.count == 1 else{return nil}
-            id = matches[0]["id"] as? Int
+            id = try await match(type,name,year)?["id"] as? Int
         }
         guard let id,id > 0 else{return nil}
         let path = "\(type)/\(id)"
@@ -184,6 +200,8 @@ actor TMDB {
         let credits = (detail["aggregate_credits"] ?? detail["credits"]) as? JSON ?? [:]
         let people = (credits["cast"] as? [JSON] ?? []) + (credits["guest_stars"] as? [JSON] ?? [])
         let backdrop=Self.image(detail[episode ? "still_path":"backdrop_path"],size:"w1280")
+        let dateKey = type == "tv" ? "first_air_date":"release_date"
+        let titleKey = type == "tv" ? "name":"title"
         let info = TMDBInfo(id:id,type:type,title:detail[titleKey] as? String ?? name,
             overview:detail["overview"] as? String ?? "",image:series?.image ?? Self.image(detail["poster_path"],size:"w500"),
             year:String((detail[episode ? "air_date":dateKey] as? String ?? "").prefix(4)),

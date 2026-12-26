@@ -975,7 +975,6 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             if let p=self?.player,let v=VLC.shared{return Double(v.time(p))/1000}
             return self?.native?.currentTime().seconds ?? 0
         }
-        if !live, let item=ticket?.item {loadSubtitles(item,captions:captions)}
         button(pip,"pip.enter","Picture in Picture",#selector(togglePiP))
         button(NSButton(),"arrow.up.left.and.arrow.down.right","Full screen",#selector(expand))
         NSLayoutConstraint.activate([
@@ -1095,7 +1094,6 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         seek.isEnabled = false
         pendingSeek = nil
         lastSample = nil
-        captions.online=nil
         if captions.language.isEmpty { captions.stop() } else { captions.didSeek() }
         releasePlayer { [weak self] in
             guard let self, !self.closed else { return }
@@ -1109,7 +1107,6 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             self.seek.doubleValue = 0
             self.prepareEpisode()
             self.startDirect()
-            if self.captions.language.isEmpty {loadSubtitles(next,captions:self.captions)}
         }
     }
 

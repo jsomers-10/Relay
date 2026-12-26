@@ -413,11 +413,8 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
         let groups=ChannelGroup.groups(current,defaults)
         emit("personalState",["source":current,"groups":String(decoding:(try? encode(groups)) ?? Data(),as:UTF8.self),
               "keys":RelayShortcuts.keys,"standard":RelayShortcuts.standard,"cloud":cloud.enabled,"cloudStatus":cloud.status,
-              "subtitles":defaults.bool(forKey:"subtitleAuto"),"language":defaults.string(forKey:"subtitleLanguage") ?? "en",
-              "captionStyle":CaptionStyle.read(defaults).json,"captionDefaults":CaptionStyle().json,
-              "hasSubtitleKey":defaults.bool(forKey:"subtitleConnected")])
+              "captionStyle":CaptionStyle.read(defaults).json,"captionDefaults":CaptionStyle().json])
     }
-    var metadataClient:TMDB? {tmdb}
     private var tmdb:TMDB?
     private let librarySearch = LibrarySearch()
     private var peopleTask: Task<Void,Never>?
@@ -487,7 +484,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
     private func connectTMDB() {
         let sheet = NSAlert()
         sheet.messageText = "Connect TMDB"
-        sheet.informativeText = "Enter your API Read Access Token or v3 API key. Relay saves it in macOS Keychain. Opening a title sends its name or TMDB ID, year and episode numbers to TMDB."
+        sheet.informativeText = "Enter your API Read Access Token or v3 API key. Relay saves it in macOS Keychain. With TMDB artwork on, browsing sends titles, years or IDs to TMDB. Opening an episode also sends its season and episode numbers."
         let field = NSSecureTextField(frame:NSMakeRect(0,0,320,28))
         field.placeholderString = "Read access token or API key"
         sheet.accessoryView = field
@@ -721,7 +718,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             if let key=s.catalog{row["count"]=counts[key]}else{row["count"]=s.playlist.items.count}
             return row
         }
-        emit("setStatus",["channelPreviews":previewsEnabled,"tmdb":tmdb != nil,"tmdbUnavailable":tmdbUnavailable,"sources":list,"accent":accent,"active":current,"view":defaults.string(forKey:"guideView") ?? "grid","hours":hours,"showUpNext":showUpNext,"timeShiftMinutes":LiveTimeShift.minutes,"timeShiftDurations":LiveTimeShift.durations,"fastDownloads":defaults.bool(forKey:"fastDownloads"),"busy":Array(busy)])
+        emit("setStatus",["tmdbArtwork":defaults.object(forKey:"tmdbArtwork") as? Bool ?? true,"channelPreviews":previewsEnabled,"tmdb":tmdb != nil,"tmdbUnavailable":tmdbUnavailable,"sources":list,"accent":accent,"active":current,"view":defaults.string(forKey:"guideView") ?? "grid","hours":hours,"showUpNext":showUpNext,"timeShiftMinutes":LiveTimeShift.minutes,"timeShiftDurations":LiveTimeShift.durations,"fastDownloads":defaults.bool(forKey:"fastDownloads"),"busy":Array(busy)])
         if reload {
             sendWatchlist()
             revision += 1
@@ -821,7 +818,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
         let key=a["id"] ?? current
         let src=sources.first{$0.id==key}
         defer {
-            if ["view","hours","previewSetting","upNext","speed","accent","timeShift","favorite","removeSaved","watchlist","setGroups","shortcuts","subtitlePreferences","save","remove"].contains(op) {backup()}
+            if ["view","hours","previewSetting","upNext","speed","accent","timeShift","favorite","removeSaved","watchlist","setGroups","shortcuts","tmdbArtwork","save","remove"].contains(op) {backup()}
         }
         switch op {
         case "setGroups":
@@ -848,13 +845,22 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                 backup()
             }
             sendPreferences()
-        case "subtitlePreferences":
-            guard let lang=a["language"],lang.range(of:"^[a-z]{2}(-[a-z]{2})?$",options:.regularExpression) != nil else{return}
-            defaults.set(lang,forKey:"subtitleLanguage");defaults.set(a["enabled"]=="true",forKey:"subtitleAuto");sendPreferences()
-        case "subtitleWebsite":
-            NSWorkspace.shared.open(URL(string:"https://www.opensubtitles.com/en/consumers")!)
-        case "subtitleSetup":
-            SubtitleAccount.configure(window:window,defaults:defaults) { [weak self] message in self?.sendPreferences();self?.backup();self?.notice(message) }
+        case "tmdbArtwork":
+            defaults.set(a["enabled"] == "true",forKey:"tmdbArtwork")
+        case "poster":
+            guard let token=a["token"] else{return}
+            Task { @MainActor in
+                var url=""
+                if let client=tmdb,defaults.object(forKey:"tmdbArtwork") as? Bool != false,
+                   let kind=a["kind"],["series","movie"].contains(kind),let name=a["name"] {
+                    var item=MediaItem(title:name,kind:kind,show:name)
+                    item.metadata["year"]=a["year"]
+                    item.metadata[kind=="series" ? "tmdb-show-id":"tmdb-id"]=a["explicit"]
+                    let result=try? await client.poster(item)
+                    if self.tmdb === client {url=result ?? ""}
+                }
+                self.emit("posterReady",["token":token,"url":url])
+            }
         case "previewSetting":
             defaults.set(a["enabled"] == "true",forKey:"channelPreviews")
             stopPreview()

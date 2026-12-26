@@ -272,8 +272,6 @@ final class RelayCaptions:NSObject, AVPlayerItemLegibleOutputPushDelegate {
     var timer:Timer?,clear:Timer?
     var speech:Task<Void,Never>?
     var generation=0
-    var subtitleTask:Task<Void,Never>?
-    var online:([CaptionCue],String)?
     var cues=[CaptionCue]()
     var language=""
     var languages=["en-US"]
@@ -346,7 +344,6 @@ final class RelayCaptions:NSObject, AVPlayerItemLegibleOutputPushDelegate {
     func stop(){
         dismiss()
         if streamTrack != nil {_=selectStreamTrack?(nil);streamTrack=nil}
-        subtitleTask?.cancel();subtitleTask=nil
         generation+=1;speech?.cancel();speech=nil;timer?.invalidate();timer=nil
         cues=[];language="";fileName="";display("");icon()
     }
@@ -462,8 +459,7 @@ final class RelayCaptions:NSObject, AVPlayerItemLegibleOutputPushDelegate {
                 }
                 if buffered {option("Watch live · Clear buffer","subtitle-live",false)}
                 heading("Other subtitles")
-                if let online {option(online.1,"online",fileName==online.1)}
-                let local = !fileName.isEmpty && fileName != online?.1
+                let local = !fileName.isEmpty
                 option(local ? fileName:"Open SRT or WebVTT…","file",local)
                 if #available(macOS 26,*) {
                     heading("Auto captions")
@@ -506,7 +502,6 @@ final class RelayCaptions:NSObject, AVPlayerItemLegibleOutputPushDelegate {
         }
         if key=="subtitle-live"{leaveSubtitleBuffer?();return}
         if key=="off"{stop()}
-        else if key=="online"{selectOnline()}
         else if key=="file"{openFile()}
         else{beginSpeech(key,afterSeek:false)}
     }
@@ -537,7 +532,6 @@ final class RelayCaptions:NSObject, AVPlayerItemLegibleOutputPushDelegate {
         icon()
     }
     @objc func openFile(){
-        subtitleTask?.cancel();subtitleTask=nil
         guard let window=button.window else{return}
         let dialog=NSOpenPanel()
         dialog.allowedContentTypes=["srt","vtt"].compactMap{UTType(filenameExtension:$0)}
@@ -553,9 +547,6 @@ final class RelayCaptions:NSObject, AVPlayerItemLegibleOutputPushDelegate {
         let parsed=CaptionCue.parse(string)
         guard !parsed.isEmpty else{display("No timed captions found.",temporary:true);return}
         applyCues(parsed,name:url.lastPathComponent)
-    }
-    func selectOnline(){
-        if let online {applyCues(online.0,name:online.1)}
     }
     private func applyCues(_ parsed:[CaptionCue],name:String){
         stop();cues=parsed;fileName=name;icon()
