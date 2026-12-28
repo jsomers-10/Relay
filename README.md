@@ -6,9 +6,9 @@ Quit Relay before opening this local beta. Both versions use the same library. A
 
 - **Channel surfing** · In the live player, press ↑ for the next channel, ↓ for the previous one or L to return to the last channel watched. Change these under Settings → Playback → Keyboard shortcuts. Stop a manual recording before switching channels.
 - **Guide search** · Press ⌘K and choose Guide. Search titles and subtitles of current and upcoming programs across your playlists.
-- **Reminders** · Choose Remind me in a program’s details or Guide search. Allow notifications to receive alerts five minutes before airtime, even when Relay is closed. With notifications disabled, keep Relay open. Manage alerts under Home → Reminders.
-- **Hidden groups** · Open the channel groups button in Live TV or Hide groups in Movies and TV shows. Right-click a channel to hide it individually. Uncheck entries to restore them.
-- **Filters** · Filter movies and TV shows by genre, year, language, minimum rating and resolution. Relay uses the tags and labels supplied by each playlist. Filters are remembered per tab and playlist during the session.
+- **Reminders** · Choose Remind me in a program’s details or Guide search. Allow notifications to receive alerts five minutes before airtime, even when Relay is closed. With notifications disabled, keep Relay open. Manage alerts under the bell in the top bar.
+- **Hidden groups** · Open the channel groups button in Live TV or Settings → Hidden groups in Movies and TV shows. Right-click a channel to hide it individually. Uncheck entries to restore them.
+- **Filters** · Open Settings beside the group picker to filter movies and TV shows by genre, year, language, minimum rating and resolution. Relay uses the tags and labels supplied by each playlist. Filters are remembered per tab and playlist during the session.
 
 - **Guide** · Use the arrow keys to browse channels and programs. Return opens a program and Escape returns to the listing. Switching tabs keeps your place in each playlist during the session. Choose **Now** to jump back to the current broadcast.
 - **Live player** · With time-shifting enabled, the blue line shows the available buffer. Hover or drag to preview the target time and delay. Choose **Go live** to catch up.

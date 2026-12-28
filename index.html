@@ -527,7 +527,13 @@ dialog:has(#channelMenu){width:380px;padding:18px}
 #hero .guideFix button{padding:0;height:24px}
 #hero .guideFix:empty{display:none}
 #hero .programMeta:empty{display:none}
-.vodNav .returnResults{width:auto;padding:0 10px;gap:4px}
+.vodNav .returnResults{width:auto;border-radius:10px;padding:0 14px 0 9px;gap:4px}
+.vodHero .vodNav{z-index:1}
+#searchList .returnPeople{display:inline-flex;gap:4px;align-items:center}
+#libraryTabs{display:flex;width:100%;margin:16px 0 4px}
+#libraryTabs button{flex:1}
+#libraryFilters #hiddenChoices{height:clamp(120px,24vh,220px)}
+#libraryFilters .actions{margin-top:16px}
 .sourceRow .guideError{color:#ffc2ad}
 #detailSchedule{flex-wrap:wrap}
 #universal .scope{flex-wrap:wrap;gap:8px}
@@ -548,7 +554,7 @@ dialog:has(#channelMenu){width:380px;padding:18px}
 <dialog id="modal"></dialog><div id="toast" role="status"></div>
 <script>
 const $=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]))
-const paths={multi:'M3 4h18v16H3z M12 4v16 M3 12h18',bookmark:'M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z',star:'M12 2l3 6.4 7 1-5 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5-5 7-1z',download:'M12 3v12 M7 10l5 5 5-5 M4 16v5h16v-5',live:'M3 6h18v14H3z M8 2l4 4 4-4',movie:'M3 4h18v16H3z M7 4v16 M17 4v16 M3 9h4 M17 9h4 M3 15h4 M17 15h4',series:'M3 9h18v12H3z M5 5h14 M8 2h8',grid:'M3 4h18v16H3z M3 12h18 M10 4v8 M15 12v8',list:'M3 5h2 M9 5h12 M3 12h2 M9 12h12 M3 19h2 M9 19h12',play:'M6 4l13 8-13 8z',add:'M12 4v16 M4 12h16',search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6',settings:'M4 6h6m4 0h6M4 18h10m4 0h2M4 12h2m4 0h10M10 4h4v4h-4zM6 10h4v4H6zM14 16h4v4h-4z',reload:'M20 10a8 8 0 1 0-1 7 M20 4v6h-6',left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',close:'M5 5l14 14 M5 19L19 5'}
+const paths={bell:'M18 8a6 6 0 0 0-12 0c0 6-2 7-3 9h18c-1-2-3-3-3-9M10 20a2.2 2.2 0 0 0 4 0',multi:'M3 4h18v16H3z M12 4v16 M3 12h18',bookmark:'M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z',star:'M12 2l3 6.4 7 1-5 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5-5 7-1z',download:'M12 3v12 M7 10l5 5 5-5 M4 16v5h16v-5',live:'M3 6h18v14H3z M8 2l4 4 4-4',movie:'M3 4h18v16H3z M7 4v16 M17 4v16 M3 9h4 M17 9h4 M3 15h4 M17 15h4',series:'M3 9h18v12H3z M5 5h14 M8 2h8',grid:'M3 4h18v16H3z M3 12h18 M10 4v8 M15 12v8',list:'M3 5h2 M9 5h12 M3 12h2 M9 12h12 M3 19h2 M9 19h12',play:'M6 4l13 8-13 8z',add:'M12 4v16 M4 12h16',search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6',settings:'M4 6h6m4 0h6M4 18h10m4 0h2M4 12h2m4 0h10M10 4h4v4h-4zM6 10h4v4H6zM14 16h4v4h-4z',reload:'M20 10a8 8 0 1 0-1 7 M20 4v6h-6',left:'M15 5l-7 7 7 7',right:'M9 5l7 7-7 7',close:'M5 5l14 14 M5 19L19 5'}
 const icon=k=>`<svg viewBox="0 0 24 24"><path d="${paths[k]}"/></svg>`
 const btn=(text,fn,cls='',key='',tip='')=>`<button class="${cls}" onclick="${fn}" ${tip?'title="'+tip+'" aria-label="'+tip+'"':''}>${key?icon(key):''}${text}</button>`
 const send=(op,params={})=>window.webkit.messageHandlers.relay.postMessage({op,...params})
@@ -1091,7 +1097,7 @@ function home(){
  const vod=recent.filter(i=>i.kind!='live' && i.continueWatching!==false),live=recent.filter(i=>i.kind=='live')
  const nav=[['live','Live TV'],['movie','Movies'],['series','TV shows']]
  const playing=recorded.some(r=>r.active&&!r.finishing)
- let html=`<div class="row heading"><h1>Home</h1>${btn('Reminders','showReminders()')}${btn('Watchlist'+(watchItems.length?' · '+watchItems.length:''),"watchOpen=true;watchFilter='all';watchQuery='';home()",'push','bookmark')}${btn('Recordings'+(recorded.length+upcoming().length?' · '+(recorded.length+upcoming().length):''),"recordingsOpen=true;home();send('recordings')",playing?'danger':'','record')}</div>`
+ let html=`<div class="row heading"><h1>Home</h1>${btn('Watchlist'+(watchItems.length?' · '+watchItems.length:''),"watchOpen=true;watchFilter='all';watchQuery='';home()",'push','bookmark')}${btn('Recordings'+(recorded.length+upcoming().length?' · '+(recorded.length+upcoming().length):''),"recordingsOpen=true;home();send('recordings')",playing?'danger':'','record')}</div>`
  const routes=`<div class="routes">${nav.map(([key,title])=>`<button onclick="${data?"tab('"+key+"')":"edit()"}">${icon(key)}${title}${icon('right')}</button>`).join('')}</div>`
  if(data)html+=routes
  if(!data){
@@ -1653,6 +1659,7 @@ function changeScope(button){
  }else runSearch()
 }
 function resetSearch(){
+ personReturn=null
  clearTimeout(peopleTimer)
  peopleRows=[]
  clearTimeout(searchTimer)
@@ -1752,8 +1759,23 @@ function showPeople(){
  list.scrollTop=peopleScroll
  if(!list.contains(document.activeElement)&&!$('universal').contains(document.activeElement))$('everywhere').focus()
 }
+let personReturn=null
+function returnFromPerson(){
+ if(!personReturn)return
+ const {nodes,scroll,index,hits,count}=personReturn
+ personReturn=null
+ ++searchSerial
+ searchHits=hits
+ const list=$('searchList')
+ list.replaceChildren(...nodes)
+ $('hitCount').textContent=count
+ list.scrollTop=scroll
+ list.querySelectorAll('.personRow')[index]?.focus({preventScroll:true})
+}
 function openPerson(n){
- peopleScroll=$('searchList').scrollTop
+ const list=$('searchList')
+ peopleScroll=list.scrollTop
+ personReturn={nodes:[...list.childNodes],scroll:peopleScroll,index:n,hits:searchHits,count:$('hitCount').textContent}
  $('hitCount').textContent=''
  $('searchList').innerHTML='<p>Loading profile…</p>'
  send('personProfile',{person:String(peopleRows[n].id),token:String(++searchSerial)})
@@ -1768,7 +1790,7 @@ function peopleResults({token,error,people,page,more,actor,movies,works}){
   }
   return
  }
- if(error){list.innerHTML='<p>'+esc(error)+'</p>';$('everywhere')?.focus();return}
+ if(error){list.innerHTML=(personReturn&&$('universal')?btn('Results','returnFromPerson()','returnPeople','left'):'')+'<p>'+esc(error)+'</p>';$('everywhere')?.focus();return}
  if(people){
   peopleRows.push(...JSON.parse(people))
   nextPeoplePage=more?page+1:0
@@ -1780,7 +1802,7 @@ function peopleResults({token,error,people,page,more,actor,movies,works}){
  const titles=JSON.parse(works||'[]')
  const filmography=titles.length?`<details class="filmography"><summary>All credits · ${titles.length}</summary>${titles.map(t=>`<button title="View on TMDB" onclick="send('tmdbPage',{type:'${t.type}',number:'${t.id}'})">
  <span class="grow ell">${esc(t.title)}<small class="ell">${esc([t.type==='tv'?'TV show':'Movie',t.year,t.role].filter(Boolean).join(' · '))}</small></span>${icon('right')}</button>`).join('')}</details>`:''
- list.innerHTML=($('creditProfile')?'':`<button class="returnPeople" onclick="showPeople()">← ${searchKind?'People':'Results'}</button>`)+`
+ list.innerHTML=($('creditProfile')?'':`<button class="returnPeople" onclick="returnFromPerson()">${icon('left')}${searchKind?'People':'Results'}</button>`)+`
  <div class="profile">${art({title:person.name},person.portrait)}
  <div><h2>${esc(person.name)}</h2><p id="biography" class="bioPreview">${esc(person.biography||'TMDB has no biography for this person.')}</p></div></div>
  <h3>Movies and TV shows in your playlists · ${searchHits.length}</h3>`+
@@ -1823,7 +1845,7 @@ function searchTitle({id,token,json}){
 }
 function header(){
  $('leading').innerHTML=`<button type="button" class="brand" title="Home" aria-label="Relay Home" onclick="openHome()"><svg viewBox="1 0 30 30" style="fill:currentColor;stroke:none"><rect x="1" y="3" width="26" height="5" rx="2"/><rect x="1" y="13" width="16" height="5" rx="2"/><rect x="1" y="23" width="10" height="5" rx="2"/><path fill="white" d="M20 14l10 7-10 7z"/></svg>Relay</button>`+(data&&!homeOpen?`<nav>${[['live','Live TV'],['movie','Movies'],['series','TV shows']].map(([k,t])=>btn(t,"tab('"+k+"')",kind==k?'sel':'',k)).join('')}</nav>`:'')
- $('trailing').innerHTML=(data?'<div class="push"></div>'+`<select aria-label="Playlist" id="source" onchange="switchSource(this.value)">${options(state.sources.map(s=>[s.id,s.name]),state.active)}</select>`:'<div class="push"></div>')+btn('',"universalSearch()",'clear','search','Search all playlists ('+personal.keys.search+')')+`<button id="downloads" title="Downloads" aria-label="Downloads" class="clear ${jobs.some(j=>j.running)?'working':''}" onclick="downloads()">${icon('download')}</button>`+btn('','settings()','clear','settings','Settings')
+ $('trailing').innerHTML=(data?'<div class="push"></div>'+`<select aria-label="Playlist" id="source" onchange="switchSource(this.value)">${options(state.sources.map(s=>[s.id,s.name]),state.active)}</select>`:'<div class="push"></div>')+btn('',"universalSearch()",'clear','search','Search all playlists ('+personal.keys.search+')')+btn('','showReminders()','clear','bell','Reminders')+`<button id="downloads" title="Downloads" aria-label="Downloads" class="clear ${jobs.some(j=>j.running)?'working':''}" onclick="downloads()">${icon('download')}</button>`+btn('','settings()','clear','settings','Settings')
  choices($('head'));updateGrip()
 }
 let hoverTimer,hoverChannel
@@ -2095,7 +2117,7 @@ function render(){stopPreview();
  const filtered=Object.keys(currentFilters()).length
  gridStart=halfHour();gridEnd=gridStart+168*hour
  if(startDay(day)>=gridEnd)day=0
- $('main').innerHTML=(live&&multi?'<div id="multiBar"></div>':live&&selected?'<div id="hero"></div>':'')+`<div class="row" id="tools"><select aria-label="Group" onchange="group=this.value;pageAt()">${options([['',live?'All channels':'All groups'],[starGroup,'Favorites'],...myGroups().map(g=>['::personal:'+g.id,g.name]),...groups.map(g=>[g,g])],group)}</select>${live?`<button id="groupTools" class="clear" title="Manage channel groups" aria-label="Manage channel groups" onclick="groupManager()"><svg viewBox="0 0 24 24"><path d="M3 5h18M3 11h10M3 17h7M18 12v9M13.5 16.5h9"/></svg></button><select id="jump" aria-label="Jump to date" onchange="changeDay(this.value)">${options(days(),day)}</select>${btn('Now','changeDay(0)','clear blue')}<div class="push"></div>${multi?'':btn('Multiview','beginMulti()','','multi')}${mode=='grid'?btn('',"move(-1)",'clear','left','Earlier')+btn('',"move(1)",'clear','right','Later'):''}`:`${btn('Hide groups','manageVisibility()')}${btn(filtered?'Filters · '+filtered:'Filters','libraryFilters()',filtered?'blue':'')}${filtered?btn('Clear','clearLibraryFilters()','clear blue'):''}<h2 class="push">${kind=='movie'?'Movies':'TV shows'}</h2>`}</div><div id="content"></div>`
+ $('main').innerHTML=(live&&multi?'<div id="multiBar"></div>':live&&selected?'<div id="hero"></div>':'')+`<div class="row" id="tools"><select aria-label="Group" onchange="group=this.value;pageAt()">${options([['',live?'All channels':'All groups'],[starGroup,'Favorites'],...myGroups().map(g=>['::personal:'+g.id,g.name]),...groups.map(g=>[g,g])],group)}</select>${live?`<button id="groupTools" class="clear" title="Manage channel groups" aria-label="Manage channel groups" onclick="groupManager()"><svg viewBox="0 0 24 24"><path d="M3 5h18M3 11h10M3 17h7M18 12v9M13.5 16.5h9"/></svg></button><select id="jump" aria-label="Jump to date" onchange="changeDay(this.value)">${options(days(),day)}</select>${btn('Now','changeDay(0)','clear blue')}<div class="push"></div>${multi?'':btn('Multiview','beginMulti()','','multi')}${mode=='grid'?btn('',"move(-1)",'clear','left','Earlier')+btn('',"move(1)",'clear','right','Later'):''}`:`${btn(filtered?'Settings · '+filtered:'Settings','libraryFilters()',filtered?'blue':'','settings',kind==='movie'?'Movie settings':'TV show settings')}<h2 class="push">${kind=='movie'?'Movies':'TV shows'}</h2>`}</div><div id="content"></div>`
  choices($('tools'));multiBar()
  if(!live&&data.page?.count>data.page?.limit)$('tools').insertAdjacentHTML('afterend',pager())
  if(!items.length){$('content').innerHTML=`<div class="empty"><h2>${q||filtered?'No matches':group==starGroup?'No favorites yet':live?'No live channels':kind=='series'?'No TV shows':'No movies'}</h2><p>${filtered?'Try changing or clearing your filters.':q?'Try a different search or group.':group==starGroup?'Use the star to save a channel, movie, TV show or episode here.':'This playlist has no entries in this section.'}</p></div>`;return}
@@ -2355,7 +2377,7 @@ function backToResults(){
  const row=section.querySelector('[data-result="'+index+'"]')
  ;(row||$('everywhere')).focus({preventScroll:true})
 }
-modal.addEventListener('close',()=>{searchReturn=null;pendingSearch=null;openWhenReady=false})
+modal.addEventListener('close',()=>{searchReturn=null;personReturn=null;pendingSearch=null;openWhenReady=false})
 
 function seriesAction(episodes){
  const ordered=episodes.slice().sort((a,b)=>(a.season||Infinity)-(b.season||Infinity)||a.episode-b.episode)
@@ -2575,15 +2597,38 @@ const currentFilters=(id=active,section=kind)=>filtersByTab.get(id+'/'+section)|
 function libraryFilters(){
  const f=currentFilters()
  const text=(id,label,example)=>`<label>${label}<input id="filter-${id}" maxlength="64" placeholder="${example}" value="${esc(f[id])}"></label>`
- box(`<form id="libraryFilters">${dialogTitle(kind==='movie'?'Movie filters':'TV show filters','')}
- <div class="filterFields">
+ box(`<form id="libraryFilters">${dialogTitle(kind==='movie'?'Movie settings':'TV show settings','')}
+ <div id="libraryTabs" class="tabs"><button type="button" data-panel="filterPanel">Filters</button><button type="button" data-panel="visibilityPanel">Hidden groups</button></div>
+ <section id="filterPanel"><div class="filterFields">
  ${text('genre','Genre','Drama')}
  <label>Year<input type="number" min="1880" max="2200" id="filter-year" placeholder="Any year" value="${esc(f.year)}"></label>
  ${text('language','Language','English')}
  <label>Minimum rating<select id="filter-rating">${options([['','Any rating'],...[9,8,7,6,5,4,3,2,1].map(x=>[x,x+' out of 10'])],f.rating)}</select></label>
  <label>Resolution<select id="filter-resolution">${options([['','Any resolution'],['2160p','4K / UHD'],['1080p','1080p'],['720p','720p'],['480p','480p / SD']],f.resolution)}</select></label>
  </div><p>Uses playlist tags, titles and group names. Titles with missing information may be excluded.</p>
- <div class="row actions">${btn('Clear filters','clearLibraryFilters()','clear blue')}<button type="submit" class="push primary">Apply filters</button></div></form>`)
+ </section>
+ <section id="visibilityPanel" hidden>${visibilityFields()}</section>
+ <div class="row actions"><button type="button" class="clear blue" id="resetPanel">Clear filters</button><button type="submit" class="push primary">Apply</button></div></form>`)
+ const visibility=visibilityEditor()
+ function selectPanel(name){
+  const filters=name==='filterPanel'
+  $('filterPanel').hidden=!filters
+  $('visibilityPanel').hidden=filters
+  for(const tab of $('libraryTabs').children){
+   tab.classList.toggle('sel',tab.dataset.panel===name)
+   tab.setAttribute('aria-pressed',String(tab.dataset.panel===name))
+  }
+  $('resetPanel').textContent=filters?'Clear filters':'Show all'
+  $('resetPanel').onclick=filters?()=>{
+   for(const field of $('filterPanel').querySelectorAll('input,select')){
+    field.value=''
+    field.refresh?.()
+   }
+  }:visibility.showAll
+ }
+ for(const tab of $('libraryTabs').children)tab.onclick=()=>selectPanel(tab.dataset.panel)
+ selectPanel('filterPanel')
+ $('filterPanel').addEventListener('invalid',()=>selectPanel('filterPanel'),true)
  for(const button of $('libraryFilters').querySelectorAll('button:not([type])'))button.type='button'
  $('libraryFilters').onsubmit=e=>{
   e.preventDefault()
@@ -2593,14 +2638,9 @@ function libraryFilters(){
    if(value)next[key]=value
   }
   filtersByTab.set(active+'/'+kind,next)
-  closeBox()
-  pageAt()
+  if(visibility.changed())saveVisibility(visibility.hidden,next)
+  else {closeBox();pageAt()}
  }
-}
-function clearLibraryFilters(){
- filtersByTab.delete(active+'/'+kind)
- if(modal.open&&$('libraryFilters'))closeBox()
- pageAt()
 }
 function matchesFilters(i){
  const f=currentFilters(),m=i.metadata||{}
@@ -2611,9 +2651,9 @@ function matchesFilters(i){
   (!f.rating||parseFloat(m.rating||m['imdb-rating'])>=Number(f.rating))&&
   (!f.resolution||sizes[f.resolution].some(s=>includes(s,m.resolution,m.quality,m['tvg-resolution'],i.title,i.show,i.group)))
 }
-function saveVisibility(keys){
+function saveVisibility(keys,filters){
  personal.hidden=[...keys]
- send('visibility',{id:active,json:JSON.stringify(personal.hidden)})
+ send('visibility',{id:active,json:JSON.stringify(personal.hidden),...(filters?{...filters,kind,group,query}:{})})
  multi=null
  selected=program=null
  closeBox()
@@ -2621,7 +2661,20 @@ function saveVisibility(keys){
 function hideChannel(){
  saveVisibility(new Set([...(personal.hidden||[]),favoriteID(channelTarget)]))
 }
+function visibilityFields(){
+ return `<p>${esc(sourceName(active))} · ${searchKinds[kind]}. Select what to hide from browsing and search.</p>
+ <input type="search" id="findGroup" placeholder="${kind==='live'?'Find a group or hidden channel':'Find a group'}" aria-label="Filter groups">
+ <div class="scroll" id="hiddenChoices"></div>`
+}
 function manageVisibility(){
+ box(`<section id="visibilityPanel">${dialogTitle('Hidden groups and channels','')}
+ ${visibilityFields()}
+ <div class="row actions">${btn('Show all','', 'clear blue')}<button id="saveHidden" class="push primary">Done</button></div></section>`)
+ const editor=visibilityEditor()
+ $('visibilityPanel').querySelector('.actions button').onclick=editor.showAll
+ $('saveHidden').onclick=()=>saveVisibility(editor.hidden)
+}
+function visibilityEditor(){
  const hidden=new Set(personal.hidden||[])
  const prefix=kind+':'
  const groups=data.page?.groups||[...new Set(all.map(i=>i.group).filter(Boolean))]
@@ -2631,11 +2684,6 @@ function manageVisibility(){
   if(kind==='live'&&key.startsWith('L:'))entries.set(key,'Channel · '+key.slice(2,key.lastIndexOf('|')))
  }
  for(const name of groups)entries.set(prefix+name,name)
- box(`<section id="visibilityPanel">${dialogTitle('Hidden groups'+(kind==='live'?' and channels':''),'')}
- <p>${esc(sourceName(active))} · ${searchKinds[kind]}. Select what to hide from browsing and search.</p>
- <input type="search" id="findGroup" placeholder="Find a group or hidden channel" aria-label="Filter groups">
- <div class="scroll" id="hiddenChoices"></div>
- <div class="row actions">${btn('Show all','', 'clear blue')}<button id="saveHidden" class="push primary">Done</button></div></section>`)
  function draw(){
   const q=$('findGroup').value.trim().toLowerCase()
   const list=$('hiddenChoices')
@@ -2651,10 +2699,13 @@ function manageVisibility(){
   }
   if(!list.childElementCount)list.textContent=q?'No matches.':'No groups to hide.'
  }
- $('visibilityPanel').querySelector('.actions button').onclick=()=>{for(const k of entries.keys())hidden.delete(k);draw()}
  $('findGroup').oninput=draw
- $('saveHidden').onclick=()=>saveVisibility(hidden)
  draw()
+ return {
+  hidden,
+  showAll(){for(const key of entries.keys())hidden.delete(key);draw()},
+  changed(){const saved=personal.hidden||[];return hidden.size!==saved.length||saved.some(key=>!hidden.has(key))}
+ }
 }
 let reminders=[],guideHits=[]
 function reminderFor(p){

@@ -902,6 +902,10 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             guard let source=src,key==current,let json=a["json"],
                   let keys=try? JSONDecoder().decode([String].self,from:Data(json.utf8)) else{return}
             defaults.set(Array(Set(keys)).sorted(),forKey:"hidden."+source.id)
+            if let kind=a["kind"],["movie","series"].contains(kind) {
+                let fields=["kind","group","query","genre","year","language","rating","resolution"]
+                filter=a.filter{fields.contains($0.key)}
+            }
             filter["offset"]="0"
             sendHistory()
             state()
