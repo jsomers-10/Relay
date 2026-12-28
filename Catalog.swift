@@ -36,13 +36,29 @@ struct CatalogPage:Codable {
 
 final class Catalog {
     private let db:OpaquePointer
-    init(_ name:String,create:Bool=false)throws {
+    init(_ name:String,create:Bool=false,hidden:[String]=[])throws {
         var pointer:OpaquePointer?
         let flags=create ? SQLITE_OPEN_CREATE|SQLITE_OPEN_READWRITE : SQLITE_OPEN_READONLY
         let rc=sqlite3_open_v2(root.appendingPathComponent(name).path,&pointer,flags,nil)
         guard rc==SQLITE_OK,let pointer else {sqlite3_close(pointer);throw Failure("Could not open playlist index. Check free disk space.")}
         db=pointer
         try exec("PRAGMA temp_store=FILE; PRAGMA cache_size=-8192;")
+        // A connection-local view keeps old catalogs and original playlist rows intact.
+        if !hidden.isEmpty && !create {
+            try exec("CREATE TEMP TABLE excluded (key TEXT PRIMARY KEY)")
+            let insert=try Statement(db,"INSERT OR IGNORE INTO excluded VALUES(?)")
+            for key in hidden {
+                try insert.bind([key])
+                _=try insert.next()
+            }
+            let channels=hidden.contains{$0.hasPrefix("L:")}
+            let channelClause=channels ? "AND (kind!='live' OR ('L:' || lower(trim(json_extract(payload,'$.title'))) || '|' || json_extract(payload,'$.channelID')) NOT IN (SELECT key FROM excluded))" : ""
+            try exec("""
+                CREATE TEMP VIEW entries AS SELECT rowid AS rowid,* FROM main.entries
+                WHERE (kind || ':' || category) NOT IN (SELECT key FROM excluded)
+                \(channelClause)
+                """)
+        }
         if create {
             try exec("""
             PRAGMA journal_mode=DELETE;
@@ -148,6 +164,31 @@ final class Catalog {
         }
         return hasLive ? used:nil
     }
+    private static let resolutions=["2160p":["2160","4k","uhd"],"1080p":["1080","fhd","full hd"],
+                                    "720p":["720"],"480p":["480","sd"]]
+    private static let facets:[String:String]={
+        func fields(_ names:String...)->String {
+            names.map{"coalesce(nullif(json_extract(payload,'$.metadata." + $0 + "'),''),'')"}.joined(separator:" || ' ' || ")
+        }
+        return [
+            "genre":fields("genre","genres")+" || ' ' || category",
+            "year":fields("year","release-year","release-date")+" || ' ' || json_extract(payload,'$.title') || ' ' || series",
+            "language":fields("language","tvg-language","audio-language","lang")+" || ' ' || category",
+            "rating":"coalesce(nullif(json_extract(payload,'$.metadata.rating'),''),json_extract(payload,'$.metadata.imdb-rating'))",
+            "resolution":fields("resolution","quality","tvg-resolution")+" || ' ' || search"
+        ]
+    }()
+    func channelIDs(_ group:String)throws->[String] {
+        let filter=group.isEmpty ? "":" AND category=?"
+        let r=try rows("SELECT id FROM entries WHERE kind='live'"+filter+" ORDER BY rowid",group.isEmpty ? []:[group])
+        var result=[String]()
+        while try r.next(){result.append(r.text())}
+        return result
+    }
+    func visitChannels(_ visit:(MediaItem)throws->Void)throws {
+        let r=try rows("SELECT payload FROM entries WHERE kind='live' ORDER BY rowid")
+        while try r.next(){try visit(r.item())}
+    }
     func page(_ params:[String:String])throws->CatalogPage {
         var result=CatalogPage()
         let total=try rows("SELECT count(*) FROM entries");_=try total.next()
@@ -183,6 +224,22 @@ final class Catalog {
             args.append(params["favorites"] ?? "[]")
         } else if !result.group.isEmpty {clause+=" AND category=?";args.append(group)}
         if !q.trimmingCharacters(in:.whitespaces).isEmpty {clause+=" AND instr(search,?)>0";args.append(q.trimmingCharacters(in:.whitespaces).lowercased())}
+        if kind=="movie" || kind=="series" {
+            for (key,expression) in Self.facets {
+                guard let value=params[key]?.lowercased(),!value.isEmpty else{continue}
+                if key=="rating" {
+                    clause+=" AND CAST(("+expression+") AS REAL)>=CAST(? AS REAL)"
+                }else if key=="resolution" {
+                    let terms=Self.resolutions[value] ?? [value]
+                    clause+=" AND ("+terms.map{_ in "instr(lower("+expression+"),?)>0"}.joined(separator:" OR ")+")"
+                    args+=terms
+                    continue
+                }else{
+                    clause+=" AND instr(lower("+expression+"),?)>0"
+                }
+                args.append(value)
+            }
+        }
         var sql="SELECT rowid"+clause
         let grouping=kind=="series" ? "lower(trim(series))" : kind=="movie" ? movie : ""
         if !grouping.isEmpty {sql="SELECT min(rowid)"+clause+" GROUP BY "+grouping}

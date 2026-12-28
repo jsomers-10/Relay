@@ -1,4 +1,5 @@
 import Security
+import UserNotifications
 import WebKit
 import AppKit
 
@@ -26,10 +27,10 @@ extension Source {
         guard current.kind == "series", !current.show.isEmpty else { return [] }
         let entries: [MediaItem]
         if let catalog {
-            guard let db = try? Catalog(catalog) else { return [] }
+            guard let db = try? Catalog(catalog,hidden:hidden) else { return [] }
             entries = (try? db.episodes(current.show, "")) ?? []
         } else {
-            entries = playlist.items.filter { $0.kind == "series" &&
+            entries = visibleItems.filter { $0.kind == "series" &&
                 $0.show.caseInsensitiveCompare(current.show) == .orderedSame }
         }
         var seen = Set<[String]>()
@@ -402,6 +403,17 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
     func windowWillClose(_ notification:Notification){stopPreview()}
     func windowDidResignKey(_ notification:Notification){stopPreview()}
     var sources=[Source]()
+    var guideSearchTask:Task<Void,Never>?
+    struct StationPosition {
+        let source:String
+        let id:String
+        let group:String
+    }
+    var previousStation:StationPosition?
+    var tunedStation:StationPosition?
+    var tuneSerial=0
+    var reminders=[String:ProgramReminder]()
+    var pendingReminders=Set<String>()
     let updater = RelayUpdater()
     var jobs=[MovieDownload]()
     private var counts=[String:Int]()
@@ -422,7 +434,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             let item=MediaItem(title:member.title,channelID:channelID)
             labels[member.key]=prefs.display(item,current).title
         }
-        emit("personalState",["source":current,"stationLabels":labels,"groups":String(decoding:(try? encode(groups)) ?? Data(),as:UTF8.self),
+        emit("personalState",["source":current,"hidden":sources.first(where:{$0.id==current})?.hidden ?? [],"stationLabels":labels,"groups":String(decoding:(try? encode(groups)) ?? Data(),as:UTF8.self),
               "keys":RelayShortcuts.keys,"standard":RelayShortcuts.standard,"cloud":cloud.enabled,"cloudStatus":cloud.status,
               "captionStyle":CaptionStyle.read(defaults).json,"captionDefaults":CaptionStyle().json])
     }
@@ -528,7 +540,12 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
     private var stationLookup:Task<Void,Never>?
     func sendHistory(){
         let prefs=branding
-        var rows=WatchHistory.shared.rows
+        var rows=WatchHistory.shared.rows.filter { row in
+            guard let source=row["source"] as? String,let id=row["id"] as? String,
+                  let hidden=defaults.stringArray(forKey:"hidden."+source),!hidden.isEmpty,
+                  let item=WatchHistory.shared.item(id,source:source) else{return true}
+            return !hidden.contains(item.kind+":"+item.group) && (item.kind != "live" || !hidden.contains(item.stationKey))
+        }
         for n in rows.indices where rows[n]["kind"] as? String=="live" {
             guard let rowID=rows[n]["id"] as? String,let source=rows[n]["source"] as? String,
                   let item=WatchHistory.shared.item(rowID,source:source) else{continue}
@@ -627,6 +644,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
     var current:String {get {defaults.string(forKey:"active") ?? ""} set {defaults.set(newValue,forKey:"active")}}
     var hours:Int {get {defaults.integer(forKey:"hours")} set {defaults.set(newValue,forKey:"hours")}}
     func applicationDidFinishLaunching(_ notification:Notification){
+        restoreReminders()
         updater.changed = { [weak self] in self?.emit("updateState", $0) }
         updater.canRestart = { [weak self] in
             guard let self else { return false }
@@ -693,7 +711,6 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard let window else { return true }
 
-        if !window.isVisible { updater.check(automatic:true) }
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         restoreTMDB()
@@ -791,12 +808,12 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                         var schedules:[String:[Programme]]
                         var logos:[String:String]
                     }
-                    var v=ViewData(name:s.name,url:s.url,epg:s.epg,header:s.playlist.header,sourceText:s.playlist.sourceText,updated:s.updated,synced:s.synced,items:s.playlist.items,schedules:[:],logos:[:])
+                    var v=ViewData(name:s.name,url:s.url,epg:s.epg,header:s.playlist.header,sourceText:s.playlist.sourceText,updated:s.updated,synced:s.synced,items:s.visibleItems,schedules:[:],logos:[:])
                     v.favorites=stars
                     v.direct=s.direct
                     v.automaticGuide=s.epg.isEmpty && !s.guideLinks.isEmpty
                     if let catalog=s.catalog {
-                        var page=try Catalog(catalog).page(params)
+                        var page=try Catalog(catalog,hidden:s.hidden).page(params)
                         v.items=page.items;page.items=[];v.page=page
                     }
                     if v.items.first?.kind=="series",let endpoint,params["kind"]==nil,posters==nil {
@@ -881,6 +898,15 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             if ["view","hours","previewSetting","upNext","speed","accent","timeShift","favorite","removeSaved","watchlist","setGroups","shortcuts","stationBranding","stationLogos","tmdbArtwork","save","remove"].contains(op) {backup()}
         }
         switch op {
+        case "visibility":
+            guard let source=src,key==current,let json=a["json"],
+                  let keys=try? JSONDecoder().decode([String].self,from:Data(json.utf8)) else{return}
+            defaults.set(Array(Set(keys)).sorted(),forKey:"hidden."+source.id)
+            filter["offset"]="0"
+            sendHistory()
+            state()
+        case "guideSearch":searchGuide(a)
+        case "remind":toggleReminder(a)
         case "setGroups":
             guard src != nil,key==current,let json=a["json"],let list=ChannelGroup.parse(json),let bytes=try? encode(list) else{return}
             defaults.set(bytes,forKey:"groups."+key)
@@ -1132,10 +1158,8 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
         case "playRecording","exportRecording","stopRecording","deleteRecording":
             Recordings.shared.handle(op,a["recording"] ?? "",export:beginDownload)
         case "recordings":sendRecordings()
-        case "checkUpdates": updater.check(automatic:false)
-        case "installUpdate": updater.install()
         case "ready":
-            updater.check(automatic:true)
+            sendReminders()
             emit("setWindowLayout",["compact":windowGrip?.compact ?? false])
             sendHistory();sendRecordings()
             if started {state();return}
@@ -1176,7 +1200,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             update(s,true,true,formToken:a["token"] ?? "")
         case "remove":
             if let s=src,!busy.contains(key) {
-                do {try fm.removeItem(at:path(key)); removeCatalog(s.catalog);posterCache[s.catalog ?? key]=nil;posterAttempts[s.catalog ?? key]=nil;try? fm.removeItem(at:root.appendingPathComponent(key+".posters")); defaults.removeObject(forKey:"stars."+s.id);defaults.set(branding.choices.filter{!$0.key.hasPrefix(s.id+"|")},forKey:"stationChoices");sources.removeAll{$0.id==s.id};WatchHistory.shared.removeSource(key);try? watchlist.replace(watchlist.entries.filter{$0.source != key});schedule.removePlaylist(key);state();emit("saved")} catch {notice(error.localizedDescription)}
+                do {try fm.removeItem(at:path(key)); removeCatalog(s.catalog);posterCache[s.catalog ?? key]=nil;posterAttempts[s.catalog ?? key]=nil;try? fm.removeItem(at:root.appendingPathComponent(key+".posters")); defaults.removeObject(forKey:"stars."+s.id);defaults.set(branding.choices.filter{!$0.key.hasPrefix(s.id+"|")},forKey:"stationChoices");sources.removeAll{$0.id==s.id};defaults.removeObject(forKey:"hidden."+key);removeReminders(key);WatchHistory.shared.removeSource(key);try? watchlist.replace(watchlist.entries.filter{$0.source != key});schedule.removePlaylist(key);state();emit("saved")} catch {notice(error.localizedDescription)}
             }
         case "sync","reload": if let s=src {update(s,op=="sync")}
         case "favorite":
@@ -1197,7 +1221,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                         var schedules=[String:[Programme]]()
                         var logos=[String:String]()
                     }
-                    let page=try Catalog(catalog).page(query)
+                    let page=try Catalog(catalog,hidden:source.hidden).page(query)
                     guard String(page.offset)==offset,!page.items.isEmpty else{throw Failure("Channel list changed. Reload the guide.")}
                     var batch=Batch(items:page.items.map{prefs.display($0,key)})
                     for i in page.items {
@@ -1218,7 +1242,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             guard let catalog=src?.catalog else{return}
             reads.async {
                 do {
-                    let entries=try Catalog(catalog).episodes(a["show"] ?? "",a["group"] ?? "")
+                    let entries=try Catalog(catalog,hidden:src?.hidden ?? []).episodes(a["show"] ?? "",a["group"] ?? "")
                     let d=try encode(entries)
                     DispatchQueue.main.async{if self.current==key {self.emit("episodesReady",["json":String(decoding:d,as:UTF8.self),"index":a["index"] ?? "0"])}}
                 }catch{DispatchQueue.main.async{self.notice(error.localizedDescription)}}
@@ -1295,17 +1319,238 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                     }
                     if i.kind=="series",let poster=self.posterCache[s.catalog ?? key]?.cover(for:i){i.seriesPoster=poster}
                     if i.kind=="live",i.logo.isEmpty{i.logo=s.guide.logo(for:i)}
-                    let channel=i
                     if op=="download"{self.beginDownload(i,u)}
-                    else{playMedia(u,title:self.branding.display(i,key).title,metadata:i.metadata,live:i.kind=="live",ticket:WatchTicket(key,i,restart:a["restart"]=="true"),upcoming:upcoming,programAt:{ [weak owner=self] date in
-                        owner?.sources.first(where:{$0.id==key})?.guide.schedule(for:channel).first(where:{$0.start<=date && date<$0.end})
-                    })}
+                    else if i.kind=="live" {
+                        let scope=self.current==key && self.guideParams["kind"]=="live" ? self.guideParams:[:]
+                        self.tune(s,i,scope)
+                    }
+                    else {
+                        playMedia(u,title:i.title,metadata:i.metadata,
+                            ticket:WatchTicket(key,i,restart:a["restart"]=="true"),upcoming:upcoming)
+                    }
                 }
             }
         default:break
         }
     }
 }
+
+extension MediaItem {
+    var stationKey:String {
+        let name=title.trimmingCharacters(in:.whitespacesAndNewlines)
+        let folded=name.unicodeScalars.map{(65...90).contains($0.value) ? String($0).lowercased():String($0)}.joined()
+        return "L:"+folded+"|"+channelID
+    }
+}
+extension Source {
+    var hidden:[String] {UserDefaults.standard.stringArray(forKey:"hidden."+id) ?? []}
+    var visibleItems:[MediaItem] {
+        let excluded=Set(hidden)
+        if excluded.isEmpty{return playlist.items}
+        return playlist.items.filter{!excluded.contains($0.kind+":"+$0.group) && ($0.kind != "live" || !excluded.contains($0.stationKey))}
+    }
+    func eachChannel(_ visit:(MediaItem)throws->Void)throws {
+        if let catalog {try Catalog(catalog,hidden:hidden).visitChannels(visit)}
+        else {for item in visibleItems where item.kind=="live" {try visit(item)}}
+    }
+    func stationIDs(_ params:[String:String])throws->[String] {
+        let group=params["group"] ?? ""
+        if let catalog, !group.hasPrefix("::") {
+            return try Catalog(catalog,hidden:hidden).channelIDs(group)
+        }
+        var ids=[String](),members=[String:String]()
+        let favorites=Set(UserDefaults.standard.stringArray(forKey:"stars."+id) ?? [])
+        try eachChannel { item in
+            if group.hasPrefix("::personal:") {
+                if members[item.stationKey]==nil {members[item.stationKey]=item.id}
+            }else if group.isEmpty || item.group==group || (group=="::stars" && favorites.contains(item.stationKey)){
+                ids.append(item.id)
+            }
+        }
+        if group.hasPrefix("::personal:") {
+            let list=ChannelGroup.groups(id,UserDefaults.standard).first{"::personal:"+$0.id==group}
+            return list?.channels.compactMap{members[$0.key]} ?? []
+        }
+        return ids
+    }
+}
+
+struct GuideMatch:Encodable {
+    let source,item,channel,key,title,subtitle:String
+    let start,end:Date
+}
+struct ProgramReminder:Codable {
+    let id,source,key,channel,title:String
+    let start:Date
+    var fire:Date {start.addingTimeInterval(-300)}
+}
+extension Relay:UNUserNotificationCenterDelegate {
+    func searchGuide(_ input:[String:String]) {
+        guideSearchTask?.cancel()
+        guard let token=input["token"],let query=input["query"],!query.isEmpty else{return}
+        let library=sources,prefs=branding,limit=max(60,Int(input["limit"] ?? "") ?? 60)
+        guideSearchTask=Task.detached(priority:.userInitiated){ [weak self] in
+            var matches=[GuideMatch](),failed=false
+            let now=Date()
+            for source in library where !source.guide.programmes.isEmpty {
+                if Task.isCancelled{return}
+                var hits=[String:[Programme]]()
+                for (key,programs) in source.guide.programmes {
+                    if Task.isCancelled{return}
+                    let found=programs.filter { p in
+                        p.end>now && (p.title.localizedStandardContains(query) || p.subtitle.localizedStandardContains(query))
+                    }
+                    if !found.isEmpty {hits[key]=found}
+                }
+                if hits.isEmpty{continue}
+                do {
+                    try source.eachChannel { item in
+                        try Task.checkCancellation()
+                        guard let listings=hits[source.guide.key(item)] else{return}
+                        let channel=prefs.display(item,source.id).title
+                        for p in listings {
+                            matches.append(GuideMatch(source:source.id,item:item.id,channel:channel,key:item.stationKey,
+                                title:p.title,subtitle:p.subtitle,start:p.start,end:p.end))
+                        }
+                    }
+                }catch{failed=true}
+            }
+            if Task.isCancelled{return}
+            matches.sort{($0.start,$0.channel,$0.source,$0.item)<($1.start,$1.channel,$1.source,$1.item)}
+            let payload=String(decoding:(try? encode(Array(matches.prefix(limit)))) ?? Data(),as:UTF8.self)
+            let count=matches.count,partial=failed
+            await MainActor.run { [weak self] in
+                self?.emit("guideResults",["token":token,"json":payload,"count":count,"partial":partial])
+            }
+        }
+    }
+
+    func userNotificationCenter(_ center:UNUserNotificationCenter,willPresent notification:UNNotification,
+        withCompletionHandler completionHandler:@escaping (UNNotificationPresentationOptions)->Void){
+        completionHandler([.banner,.sound])
+    }
+    func restoreReminders(){
+        if Bundle.main.bundleIdentifier=="local.relay.iptv" {UNUserNotificationCenter.current().delegate=self}
+        if let data=defaults.data(forKey:"programReminders"),
+           let saved=try? JSONDecoder().decode([String:ProgramReminder].self,from:data){reminders=saved}
+        Timer.scheduledTimer(withTimeInterval:15,repeats:true){ [weak self] _ in
+            guard let self else{return}
+            let due=self.reminders.values.filter{$0.fire<=Date()}
+            if due.isEmpty{return}
+            for reminder in due where reminder.start>Date(){
+                if self.defaults.bool(forKey:"localReminder."+reminder.id){
+                    self.notice(reminder.title+" starts soon on "+reminder.channel)
+                }
+            }
+            self.removeReminderIDs(due.map(\.id),cancel:false)
+        }
+    }
+    func sendReminders(){
+        if let payload=try? encode(Array(reminders.values)){
+            emit("reminderState",["json":String(decoding:payload,as:UTF8.self)])
+        }
+    }
+    func persistReminders(){
+        defaults.set(try? JSONEncoder().encode(reminders),forKey:"programReminders")
+        sendReminders()
+    }
+    func removeReminderIDs(_ ids:[String],cancel:Bool=true){
+        if cancel && Bundle.main.bundleIdentifier=="local.relay.iptv" {
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers:ids)
+        }
+        for id in ids {reminders[id]=nil;defaults.removeObject(forKey:"localReminder."+id)}
+        persistReminders()
+    }
+    func removeReminders(_ source:String){
+        removeReminderIDs(reminders.values.filter{$0.source==source}.map(\.id))
+    }
+    func toggleReminder(_ a:[String:String]){
+        if let id=a["cancel"],reminders[id] != nil {removeReminderIDs([id]);return}
+        guard let source=a["id"],let key=a["key"],let title=a["title"],let channel=a["channel"],
+              let raw=a["start"],let ms=Double(raw),ms.isFinite else{return}
+        let start=Date(timeIntervalSince1970:ms/1000)
+        let slot=source+"|"+key+"|"+raw
+        guard start>Date(),!reminders.values.contains(where:{$0.source==source && $0.key==key && $0.start==start}),
+              pendingReminders.insert(slot).inserted else{return}
+        let reminder=ProgramReminder(id:UUID().uuidString,source:source,key:key,channel:channel,title:title,start:start)
+        Task { @MainActor in
+            defer {pendingReminders.remove(slot)}
+            var system=false
+            if Bundle.main.bundleIdentifier=="local.relay.iptv" {
+                let center=UNUserNotificationCenter.current()
+                if (try? await center.requestAuthorization(options:[.alert,.sound]))==true {
+                    let content=UNMutableNotificationContent()
+                    content.title=title
+                    content.body=channel+" · Starts "+DateFormatter.localizedString(from:start,dateStyle:.none,timeStyle:.short)
+                    content.sound = .default
+                    let trigger=UNTimeIntervalNotificationTrigger(timeInterval:max(1,reminder.fire.timeIntervalSinceNow),repeats:false)
+                    do {
+                        try await center.add(UNNotificationRequest(identifier:reminder.id,content:content,trigger:trigger))
+                        system=true
+                    }catch{system=false}
+                }
+            }
+            guard sources.contains(where:{$0.id==source}),start>Date() else{
+                if system{UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers:[reminder.id])}
+                return
+            }
+            if !system{defaults.set(true,forKey:"localReminder."+reminder.id)}
+            reminders[reminder.id]=reminder
+            persistReminders()
+            notice(system ? "Reminder set for "+channel : "Notifications unavailable. Keep Relay open for an in-app reminder.")
+        }
+    }
+
+    func tune(_ source:Source,_ item:MediaItem,_ params:[String:String]){
+        guard let url=URL(string:item.url),streamSchemes.contains(url.scheme?.lowercased() ?? ""),
+              !url.isFileURL || source.url.hasPrefix("file:") else{return}
+        let key=source.id
+        tuneSerial+=1
+        if let tuned=tunedStation,tuned.source != key || tuned.id != item.id {previousStation=tuned}
+        tunedStation=StationPosition(source:key,id:item.id,group:params["group"] ?? "")
+        playMedia(url,title:branding.display(item,key).title,metadata:item.metadata,live:true,ticket:WatchTicket(key,item),
+            programAt:{ [weak self] date in
+                self?.sources.first{$0.id==key}?.guide.schedule(for:item).first{$0.start<=date && date<$0.end}
+            },surf:{ [weak self] action in
+                self?.surf(action,source:key,channel:item.id,params:params)
+            })
+    }
+    func surf(_ action:String,source:String,channel:String,params:[String:String]){
+        let last=action=="channelLast"
+        let current=StationPosition(source:source,id:channel,group:params["group"] ?? "")
+        guard let position=last ? previousStation:current else{NSSound.beep();return}
+        let target=position.source,id=position.id
+        let targetGroup=position.group
+        guard let s=sources.first(where:{$0.id==target}) else{return}
+        tuneSerial+=1
+        let serial=tuneSerial
+        reads.async {
+            do {
+                var scope=["group":targetGroup]
+                var ids=try s.stationIDs(scope)
+                if !targetGroup.isEmpty && !ids.contains(id) {
+                    scope=[:]
+                    ids=try s.stationIDs(scope)
+                }
+                guard !ids.isEmpty,let position=ids.firstIndex(of:id) else{throw Failure("Channel unavailable")}
+                let step=last ? 0 : action=="channelNext" ? 1 : -1
+                let next=ids[(position+step+ids.count)%ids.count]
+                guard target != source || next != channel else{return}
+                let item:MediaItem?
+                if let file=s.catalog {item=try Catalog(file).item(next)}
+                else {item=s.playlist.items.first{$0.id==next}}
+                guard let item,item.kind=="live" else{throw Failure("Channel unavailable")}
+                let chosen=scope
+                DispatchQueue.main.async {
+                    guard self.tuneSerial==serial,canSurf(source,channel),
+                          self.sources.contains(where:{$0.id==target && $0.catalog==s.catalog}) else{return}
+                    self.tune(s,item,chosen)
+                }
+            }catch{DispatchQueue.main.async{NSSound.beep()}}
+        }
+    }
+}
+
 let app=NSApplication.shared
 let relay=Relay()
 app.setActivationPolicy(.regular)

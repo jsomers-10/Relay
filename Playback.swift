@@ -193,11 +193,23 @@ func startMultiview(_ channels:[MediaItem],source:String) -> Bool {
 }
 
 func saveCurrentPlayback(){growingPlayer?.window?.close();Multiview.current?.close();activeTV?.checkpoint(closing:true);activeTV?.timeShift?.stop()}
-func playMedia(_ url: URL, title: String, metadata: [String:String], live:Bool = false, ticket:WatchTicket?=nil, upcoming:ArraySlice<MediaItem> = [], programAt: ((Date)->Programme?)? = nil) {
+func canSurf(_ source:String,_ id:String)->Bool {
+    guard let player=activeTV,player.ticket?.source==source,player.ticket?.item.id==id else{return false}
+    return player.record.recording==nil
+}
+func playMedia(_ url: URL, title: String, metadata: [String:String], live:Bool = false, ticket:WatchTicket?=nil, upcoming:ArraySlice<MediaItem> = [], programAt: ((Date)->Programme?)? = nil, surf:((String)->Void)?=nil) {
+    let switching=live && activeTV?.live==true
+    let priorVolume=switching ? activeTV?.volume.doubleValue:nil
+    let fullScreen=switching && activeTV?.window?.styleMask.contains(.fullScreen)==true
+    let floatingFrame=switching && activeTV?.window?.level == .floating ? activeTV?.window?.frame:nil
+    let priorFrame=switching && activeTV?.window?.styleMask.contains(.fullScreen)==false && activeTV?.window?.level == .normal ? activeTV?.window?.frame:nil
     growingPlayer?.window?.close()
     activeTV?.window?.close()
     Multiview.current?.close()
     let tv = TVWindow(url, title, metadata,live)
+    tv.surf=surf
+    if let priorFrame {tv.window?.setFrame(priorFrame,display:false)}
+    tv.startVolume=priorVolume ?? 80
     tv.ticket=ticket
     tv.upcoming=upcoming
     tv.programAt=programAt
@@ -205,6 +217,10 @@ func playMedia(_ url: URL, title: String, metadata: [String:String], live:Bool =
     tv.showWindow(nil)
     tv.window?.makeKeyAndOrderFront(nil)
     tv.start()
+    if let floatingFrame {
+        tv.togglePiP()
+        tv.window?.setFrame(floatingFrame,display:true)
+    }else if fullScreen {tv.expand()}
 }
 
 private final class PlaybackSlider: NSSlider {
@@ -408,6 +424,8 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
     var upcoming: ArraySlice<MediaItem> = []
     private var switchingEpisode = false
     let live:Bool
+    var startVolume=80.0
+    var surf:((String)->Void)?
     var ticket:WatchTicket?
     let screenView = NSView()
     let status = NSTextField(labelWithString: "Connecting…")
@@ -1039,7 +1057,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
         }
         button(NSButton(),"speaker.wave.2.fill","Mute or unmute",#selector(mute))
         volume.maxValue = 100
-        volume.doubleValue = 80
+        volume.doubleValue = startVolume
         volume.target = self
         volume.action = #selector(adjust)
         volume.setAccessibilityLabel("Volume")
@@ -1122,6 +1140,10 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             guard let self, self.window?.isKeyWindow == true else {return event}
             guard self.window?.attachedSheet == nil, let action=RelayShortcuts.match(event) else{return event}
             switch action {
+            case "channelNext","channelPrevious","channelLast":
+                guard self.live,let surf=self.surf else{return event}
+                if self.record.recording != nil {NSSound.beep();return nil}
+                if !event.isARepeat {surf(action)}
             case "playPause": if !event.isARepeat {self.togglePlay()}
             case "back","forward":
                 let direction: Double = action == "back" ? -1 : 1
@@ -1515,7 +1537,7 @@ private final class TVWindow: NSWindowController, NSWindowDelegate {
             return
         }
         guard let p = player, let v = VLC.shared else {return}
-        if v.state(p) >= 5 { playMedia(url,title:window?.title ?? "",metadata:metadata,live:live,ticket:ticket.map{WatchTicket($0.source,$0.item)},upcoming:upcoming,programAt:programAt) }
+        if v.state(p) >= 5 { playMedia(url,title:window?.title ?? "",metadata:metadata,live:live,ticket:ticket.map{WatchTicket($0.source,$0.item)},upcoming:upcoming,programAt:programAt,surf:surf) }
         else { v.pause(p) }
     }
     @objc func expand() { window?.toggleFullScreen(nil) }

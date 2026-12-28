@@ -21,9 +21,15 @@ struct ChannelGroup: Codable {
 
 enum RelayShortcuts {
     static let standard = ["home":"⌘1","live":"⌘2","movie":"⌘3","series":"⌘4","search":"⌘K","settings":"⌘,",
-                           "playPause":"Space","back":"←","forward":"→","fullscreen":"F","pip":"P","record":"R"]
+                           "playPause":"Space","back":"←","forward":"→","fullscreen":"F","pip":"P","record":"R",
+                           "channelNext":"↑","channelPrevious":"↓","channelLast":"L"]
     static var keys:[String:String] {
-        standard.merging(UserDefaults.standard.dictionary(forKey:"shortcuts") as? [String:String] ?? [:]){_,new in new}
+        var saved=UserDefaults.standard.dictionary(forKey:"shortcuts") as? [String:String] ?? [:]
+        for (name,key) in standard where saved[name]==nil {
+            let alternatives=[key,"⌥"+key,"⌃"+key,"⌃⌥"+key,"⌃⇧"+key,"⌘⇧"+key]
+            saved[name]=alternatives.first{!saved.values.contains($0)} ?? key
+        }
+        return saved
     }
     static func match(_ event:NSEvent)->String? {
         let special:[UInt16:String]=[49:"Space",123:"←",124:"→",125:"↓",126:"↑"]

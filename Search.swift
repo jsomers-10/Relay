@@ -76,6 +76,7 @@ private func closeSpelling(_ term: String, _ word: String) -> Bool {
 actor LibrarySearch {
     private var catalogs = [String:[SearchEntry]]()
 
+    private var visibility=[String:[String]]()
     private var previous:StationPreferences?
     func results(_ sources: [Source], query: String, kind: String, metadata: [MetadataMatch]?,branding:StationPreferences) throws -> [SearchHit] {
         if previous != branding {catalogs.removeAll();previous=branding}
@@ -90,14 +91,16 @@ actor LibrarySearch {
         for source in sources {
             var entries = [SearchEntry]()
             if let file = source.catalog {
-                if let cached = catalogs[file] { entries = cached }
+                if let cached = catalogs[file],visibility[file]==source.hidden { entries = cached }
                 else {
-                    try Catalog(file).searchItems { entries.append(SearchEntry($0,source:source.id,branding:branding)) }
+                    let hidden=source.hidden
+                    try Catalog(file,hidden:hidden).searchItems { entries.append(SearchEntry($0,source:source.id,branding:branding)) }
+                    visibility[file]=hidden
                     catalogs[file] = entries
                 }
             } else {
                 var seen = Set<String>()
-                for item in source.playlist.items where item.kind != "series" || seen.insert(item.show).inserted {
+                for item in source.visibleItems where item.kind != "series" || seen.insert(item.show).inserted {
                     entries.append(SearchEntry(item,source:source.id,branding:branding))
                 }
             }

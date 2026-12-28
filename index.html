@@ -419,7 +419,7 @@ dialog:has(#creditProfile){width:min(680px,92vw);padding:0}
 #searchList .filmography{margin:8px 10px 0;border-top:1px solid var(--line)}
 #searchList .filmography summary{padding:16px 0;font-weight:500}
 #searchList .filmography button{padding:10px 6px}
-dialog:has(#universal){width:min(680px,92vw);padding:0;overflow:hidden}
+dialog:has(#universal){width:min(740px,92vw);padding:0;overflow:hidden}
 #universal{display:flex;flex-direction:column;height:min(620px,78vh)}
 #universal .search{width:auto;flex:1;height:42px}
 #universal input{min-width:0;font-size:16px;background:none;border:none;outline:none;padding:0;color:var(--ink)}
@@ -529,6 +529,18 @@ dialog:has(#channelMenu){width:380px;padding:18px}
 #hero .programMeta:empty{display:none}
 .vodNav .returnResults{width:auto;padding:0 10px;gap:4px}
 .sourceRow .guideError{color:#ffc2ad}
+#detailSchedule{flex-wrap:wrap}
+#universal .scope{flex-wrap:wrap;gap:8px}
+#searchList .airing{display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line)}
+#searchList .airing button:first-child{flex:1;min-width:0;padding:12px 10px}
+#searchList .airing button[data-reminder]{width:auto;font-size:13px;flex-shrink:0}
+.filterFields{display:grid;grid-template-columns:1fr 1fr;gap:0 18px}
+.filterFields label{min-width:0}
+.filterFields input,.filterFields .choice{display:flex;margin-top:7px;width:100%}
+#hiddenChoices{height:clamp(140px,35vh,330px);margin:12px 0}
+#hiddenChoices label{display:flex;align-items:center;margin:0;gap:12px;color:var(--ink);font-size:14px;padding:10px 6px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;cursor:pointer}
+#hiddenChoices input{width:16px;height:16px;flex:none;accent-color:var(--blue)}
+#reminders .prefRow{gap:14px}
 </style>
 <header id="head"><div id="leading"></div><div id="trailing"></div></header>
 <main id="main"><div id="home" class="scroll"><section><div class="starter" role="status">Opening Relay…</div></section></div></main>
@@ -669,7 +681,7 @@ function planControls(i,p){
  const id=planFor(i,p)?.seriesID
  const series=id?btn('Stop series',"send('cancelSeries',{series:'"+id+"'})",'clear','','Cancel future airings on this channel'):
   btn('Record series',"send('scheduleSeries',{id:'"+active+"',item:'"+i.id+"',start:'"+p.start+"'})",'clear','record','Record every airing on this channel')
- return planButton(i,p)+series
+ return planButton(i,p)+series+reminderButton(i,p)
 }
 function recordingState(v){
  const scheduleChanged=JSON.stringify(plans)!==JSON.stringify(v.plans)||JSON.stringify(seriesRules)!==JSON.stringify(v.series)
@@ -1079,7 +1091,7 @@ function home(){
  const vod=recent.filter(i=>i.kind!='live' && i.continueWatching!==false),live=recent.filter(i=>i.kind=='live')
  const nav=[['live','Live TV'],['movie','Movies'],['series','TV shows']]
  const playing=recorded.some(r=>r.active&&!r.finishing)
- let html=`<div class="row heading"><h1>Home</h1>${btn('Watchlist'+(watchItems.length?' · '+watchItems.length:''),"watchOpen=true;watchFilter='all';watchQuery='';home()",'push','bookmark')}${btn('Recordings'+(recorded.length+upcoming().length?' · '+(recorded.length+upcoming().length):''),"recordingsOpen=true;home();send('recordings')",playing?'danger':'','record')}</div>`
+ let html=`<div class="row heading"><h1>Home</h1>${btn('Reminders','showReminders()')}${btn('Watchlist'+(watchItems.length?' · '+watchItems.length:''),"watchOpen=true;watchFilter='all';watchQuery='';home()",'push','bookmark')}${btn('Recordings'+(recorded.length+upcoming().length?' · '+(recorded.length+upcoming().length):''),"recordingsOpen=true;home();send('recordings')",playing?'danger':'','record')}</div>`
  const routes=`<div class="routes">${nav.map(([key,title])=>`<button onclick="${data?"tab('"+key+"')":"edit()"}">${icon(key)}${title}${icon('right')}</button>`).join('')}</div>`
  if(data)html+=routes
  if(!data){
@@ -1257,7 +1269,7 @@ function setCloud(){
 
 
 
-const commandNames={playPause:'Play or pause',back:'Skip back',forward:'Skip forward',fullscreen:'Full screen',pip:'Picture in Picture',record:'Start or stop recording',home:'Home',live:'Live TV',movie:'Movies',series:'TV shows',search:'Search',settings:'Settings'}
+const commandNames={channelNext:'Next channel',channelPrevious:'Previous channel',channelLast:'Last watched channel',playPause:'Play or pause',back:'Skip back',forward:'Skip forward',fullscreen:'Full screen',pip:'Picture in Picture',record:'Start or stop recording',home:'Home',live:'Live TV',movie:'Movies',series:'TV shows',search:'Search',settings:'Settings'}
 let learning=null
 function shortcutSettings(){
  learning=null
@@ -1322,6 +1334,7 @@ function groupManager(channel=selected){
  groupChannel=channel
  const list=myGroups()
  box(`${dialogTitle('Channel groups','')}
+ ${btn('Hide groups or restore channels','manageVisibility()','clear blue')}
  ${channel?`<p>Add or remove <strong>${esc(channel.title)}</strong> in your groups.</p>`:''}
  ${channel&&state.stationBranding!==false?`<div class="row prefRow"><div class="grow">IPTV-org<small>${esc(channel.stationID||(channel.stationChoice?'Playlist branding':'No match'))}</small></div>${btn('Change match','stationEditor()')}</div>`:''}
  <form class="row" id="newGroup"><input aria-label="New group name" id="groupName" required maxlength="80" placeholder="New group name"><button class="primary">Create</button></form>
@@ -1473,7 +1486,7 @@ function picked({field,url}){$(field).value=url}
 function setStatus(s){state=s;mode=s.view=='list'?'list':'grid';theme(s.accent||"#79baff");header();refreshSources();if($('hero')&&selected)hero();if($('save')){$('save').disabled=editID?s.busy.includes(editID):s.busy.some(id=>!s.sources.some(x=>x.id==id));$('save').textContent=$('save').disabled?'Loading…':$('importError')?.textContent?'Retry':$('direct').value==='true'?'Open stream':'Save playlist'}}
 let userPicked=false,episodeItems=[],episodeParent=0
 function pageAt(offset=0){
- if(data?.page)send('page',{kind,group,query,offset:String(offset),id:active})
+ if(data?.page)send('page',{...currentFilters(),kind,group,query,offset:String(offset),id:active})
  else render()
 }
 function progress({count,key}){
@@ -1559,7 +1572,7 @@ function library(v){
    selected=data.items.find(i=>i.id==selected?.id)||data.items.find(i=>(i.playlistTitle||i.title)==oldTitle&&i.url==oldLink)
    program=selected?schedule(selected).find(p=>p.start==oldStart):null
  }
- if(data.page){kind=data.page.kind;group=data.page.group;query=data.page.query}
+ if(data.page){kind=data.page.kind||'live';group=data.page.group;query=data.page.query}
  else if(data.items.length&&!data.items.some(i=>i.kind==kind))kind=data.items[0].kind}
  const firstGuide=!hadGuide&&data?.synced&&!userPicked&&kind=='live'&&!day
  if(firstGuide)selected=program=null
@@ -1595,10 +1608,11 @@ function updateGrip(){
 window.addEventListener('resize',updateGrip)
 modal.addEventListener('close',updateGrip)
 let searchSerial=0, searchTimer, peopleTimer, searchHits=[], searchKind='', pendingSearch
-const searchKinds={'':'All',live:'Live TV',movie:'Movies',series:'TV shows',people:'People'}
+const searchKinds={'':'All',live:'Live TV',guide:'Guide',movie:'Movies',series:'TV shows',people:'People'}
 const searchPrompts={
  '':['Search all playlists','channel, movie, TV show or person'],
  live:['Search live TV','channel'],
+ guide:['Search current and upcoming programs','program'],
  movie:['Search movies','movie'],
  series:['Search TV shows','TV show'],
  people:['Search people','person']
@@ -1677,6 +1691,11 @@ function runSearch(limit=60){
  if(!resetSearch())return
 
  $('searchList').dataset.scroll=String(limit>60?latestSearchScroll:0)
+ if(searchKind==='guide'){
+  $('searchList').innerHTML='<p>Searching TV guides…</p>'
+  send('guideSearch',{query,token:String(searchSerial),limit:String(limit)})
+  return
+ }
  $('searchList').innerHTML='<div id="actorMatches"></div><div id="titleMatches"></div>'
  $('titleMatches').innerHTML='<p>Searching playlists…</p>'
  if(!searchKind&&state.tmdb&&/\p{L}/u.test(query)&&!/[\/@=?]/.test(query)){
@@ -1930,11 +1949,7 @@ let software={current:'',latest:'',message:'',busy:false}
 function renderUpdate(){
  const row=$('softwareUpdate')
  if(!row)return
- const action=software.latest?'Download and Install':'Check for Updates'
- row.innerHTML=`<div class="grow">Relay ${esc(software.current)}
-  <small role="status">${esc(software.message)}</small></div>
-  ${software.latest&&!software.busy?btn('Check for Updates',"send('checkUpdates')",'clear'):''}
-  <button ${software.busy?'disabled':''} onclick="${software.latest?'offerUpdate()':"send('checkUpdates')"}">${action}</button>`
+ row.innerHTML='<div class="grow">Relay 3.1.0 · Beta 1<small>Local beta · Automatic updates are off</small></div>'
 }
 function offerUpdate(){
  box(`<div id="updatePrompt"><h2>Relay ${esc(software.latest)} is available</h2>
@@ -2073,16 +2088,17 @@ function render(){stopPreview();
  const members=myGroups().find(g=>'::personal:'+g.id===group)
  if(group!=starGroup&&!groups.includes(group)&&!members)group=''
  const q=query.trim().toLowerCase()
- items=data.page?all:members?members.channels.map(c=>all.find(i=>favoriteID(i)===c.key)).filter(Boolean):all.filter(i=>(!group||(group==starGroup?stars.has(favoriteID(i))||stars.has(favoriteID(i,true)):i.group==group))&&(!q||[i.title,i.playlistTitle,i.show,i.group,i.channelID].join(' ').toLowerCase().includes(q)))
+ items=data.page?all:members?members.channels.map(c=>all.find(i=>favoriteID(i)===c.key)).filter(Boolean):all.filter(i=>(kind==='live'||matchesFilters(i))&&(!group||(group==starGroup?stars.has(favoriteID(i))||stars.has(favoriteID(i,true)):i.group==group))&&(!q||[i.title,i.playlistTitle,i.show,i.group,i.channelID].join(' ').toLowerCase().includes(q)))
  if(!selected||!items.includes(selected)){selected=(kind=='live'&&!day&&items.slice(0,data.page?.limit??items.length).find(current))||items[0];program=null}
  if(guideToken&&kind=='live')items.length=data.page.count
  const live=kind=='live'
+ const filtered=Object.keys(currentFilters()).length
  gridStart=halfHour();gridEnd=gridStart+168*hour
  if(startDay(day)>=gridEnd)day=0
- $('main').innerHTML=(live&&multi?'<div id="multiBar"></div>':live&&selected?'<div id="hero"></div>':'')+`<div class="row" id="tools"><select aria-label="Group" onchange="group=this.value;pageAt()">${options([['',live?'All channels':'All groups'],[starGroup,'Favorites'],...myGroups().map(g=>['::personal:'+g.id,g.name]),...groups.map(g=>[g,g])],group)}</select>${live?`<button id="groupTools" class="clear" title="Manage channel groups" aria-label="Manage channel groups" onclick="groupManager()"><svg viewBox="0 0 24 24"><path d="M3 5h18M3 11h10M3 17h7M18 12v9M13.5 16.5h9"/></svg></button><select id="jump" aria-label="Jump to date" onchange="changeDay(this.value)">${options(days(),day)}</select>${btn('Now','changeDay(0)','clear blue')}<div class="push"></div>${multi?'':btn('Multiview','beginMulti()','','multi')}${mode=='grid'?btn('',"move(-1)",'clear','left','Earlier')+btn('',"move(1)",'clear','right','Later'):''}`:`<h2 class="push">${kind=='movie'?'Movies':'TV shows'}</h2>`}</div><div id="content"></div>`
+ $('main').innerHTML=(live&&multi?'<div id="multiBar"></div>':live&&selected?'<div id="hero"></div>':'')+`<div class="row" id="tools"><select aria-label="Group" onchange="group=this.value;pageAt()">${options([['',live?'All channels':'All groups'],[starGroup,'Favorites'],...myGroups().map(g=>['::personal:'+g.id,g.name]),...groups.map(g=>[g,g])],group)}</select>${live?`<button id="groupTools" class="clear" title="Manage channel groups" aria-label="Manage channel groups" onclick="groupManager()"><svg viewBox="0 0 24 24"><path d="M3 5h18M3 11h10M3 17h7M18 12v9M13.5 16.5h9"/></svg></button><select id="jump" aria-label="Jump to date" onchange="changeDay(this.value)">${options(days(),day)}</select>${btn('Now','changeDay(0)','clear blue')}<div class="push"></div>${multi?'':btn('Multiview','beginMulti()','','multi')}${mode=='grid'?btn('',"move(-1)",'clear','left','Earlier')+btn('',"move(1)",'clear','right','Later'):''}`:`${btn('Hide groups','manageVisibility()')}${btn(filtered?'Filters · '+filtered:'Filters','libraryFilters()',filtered?'blue':'')}${filtered?btn('Clear','clearLibraryFilters()','clear blue'):''}<h2 class="push">${kind=='movie'?'Movies':'TV shows'}</h2>`}</div><div id="content"></div>`
  choices($('tools'));multiBar()
  if(!live&&data.page?.count>data.page?.limit)$('tools').insertAdjacentHTML('afterend',pager())
- if(!items.length){$('content').innerHTML=`<div class="empty"><h2>${q?'No matches':group==starGroup?'No favorites yet':live?'No live channels':kind=='series'?'No TV shows':'No movies'}</h2><p>${q?'Try a different search or group.':group==starGroup?'Use the star to save a channel, movie, TV show or episode here.':'This playlist has no entries in this section.'}</p></div>`;return}
+ if(!items.length){$('content').innerHTML=`<div class="empty"><h2>${q||filtered?'No matches':group==starGroup?'No favorites yet':live?'No live channels':kind=='series'?'No TV shows':'No movies'}</h2><p>${filtered?'Try changing or clearing your filters.':q?'Try a different search or group.':group==starGroup?'Use the star to save a channel, movie, TV show or episode here.':'This playlist has no entries in this section.'}</p></div>`;return}
  if(!live)return shelf()
  if(!program)program=atTarget(selected)
  hero()
@@ -2335,6 +2351,7 @@ function backToResults(){
  ++searchSerial
  box(section)
  $('searchList').scrollTop=scroll
+ if(scope==='guide')refreshReminderButtons()
  const row=section.querySelector('[data-result="'+index+'"]')
  ;(row||$('everywhere')).focus({preventScroll:true})
 }
@@ -2394,7 +2411,7 @@ function switchSource(id){
  rememberTab()
  const place=tabPlaces.get(id+'/'+kind)
  restoreTab=homeOpen?null:place
- send('choose',homeOpen?{id}:{id,kind,group:place?.group||'',query:place?.query||'',offset:String(place?.offset||0)})
+ send('choose',homeOpen?{id}:{...currentFilters(id,kind),id,kind,group:place?.group||'',query:place?.query||'',offset:String(place?.offset||0)})
 }
 function restorePosition(){
  const place=restoreTab
@@ -2473,6 +2490,7 @@ function channelMenu(i){
  ${btn('Watch live','closeBox();play(channelTarget)','clear','play')}
  ${btn(marked?'Remove from Favorites':'Add to Favorites','channelFavorite()','clear','star')}
  ${btn('Add to group','groupManager(channelTarget)','clear','add')}
+ ${btn('Hide channel','hideChannel()','clear')}
  ${state.stationBranding!==false?btn('Change match','stationEditor(channelTarget,true)','clear','right'):''}</section>`)
  $('channelMenu').querySelector('button[onclick*="play("]').focus()
 }
@@ -2551,6 +2569,155 @@ modal.addEventListener('close',()=>{
  returnFocus=null
  recoverFocus(key)
 })
+
+const filtersByTab=new Map()
+const currentFilters=(id=active,section=kind)=>filtersByTab.get(id+'/'+section)||{}
+function libraryFilters(){
+ const f=currentFilters()
+ const text=(id,label,example)=>`<label>${label}<input id="filter-${id}" maxlength="64" placeholder="${example}" value="${esc(f[id])}"></label>`
+ box(`<form id="libraryFilters">${dialogTitle(kind==='movie'?'Movie filters':'TV show filters','')}
+ <div class="filterFields">
+ ${text('genre','Genre','Drama')}
+ <label>Year<input type="number" min="1880" max="2200" id="filter-year" placeholder="Any year" value="${esc(f.year)}"></label>
+ ${text('language','Language','English')}
+ <label>Minimum rating<select id="filter-rating">${options([['','Any rating'],...[9,8,7,6,5,4,3,2,1].map(x=>[x,x+' out of 10'])],f.rating)}</select></label>
+ <label>Resolution<select id="filter-resolution">${options([['','Any resolution'],['2160p','4K / UHD'],['1080p','1080p'],['720p','720p'],['480p','480p / SD']],f.resolution)}</select></label>
+ </div><p>Uses playlist tags, titles and group names. Titles with missing information may be excluded.</p>
+ <div class="row actions">${btn('Clear filters','clearLibraryFilters()','clear blue')}<button type="submit" class="push primary">Apply filters</button></div></form>`)
+ for(const button of $('libraryFilters').querySelectorAll('button:not([type])'))button.type='button'
+ $('libraryFilters').onsubmit=e=>{
+  e.preventDefault()
+  const next={}
+  for(const key of ['year','genre','language','rating','resolution']){
+   const value=$('filter-'+key).value.trim()
+   if(value)next[key]=value
+  }
+  filtersByTab.set(active+'/'+kind,next)
+  closeBox()
+  pageAt()
+ }
+}
+function clearLibraryFilters(){
+ filtersByTab.delete(active+'/'+kind)
+ if(modal.open&&$('libraryFilters'))closeBox()
+ pageAt()
+}
+function matchesFilters(i){
+ const f=currentFilters(),m=i.metadata||{}
+ const includes=(value,...fields)=>!value||fields.join(' ').toLowerCase().includes(value.toLowerCase())
+ const sizes={'2160p':['2160','4k','uhd'],'1080p':['1080','fhd','full hd'],'720p':['720'],'480p':['480','sd']}
+ return includes(f.genre,m.genre,m.genres,i.group)&&includes(f.year,m.year,m['release-year'],m['release-date'],i.title,i.show)&&
+  includes(f.language,m.language,m['tvg-language'],m['audio-language'],m.lang,i.group)&&
+  (!f.rating||parseFloat(m.rating||m['imdb-rating'])>=Number(f.rating))&&
+  (!f.resolution||sizes[f.resolution].some(s=>includes(s,m.resolution,m.quality,m['tvg-resolution'],i.title,i.show,i.group)))
+}
+function saveVisibility(keys){
+ personal.hidden=[...keys]
+ send('visibility',{id:active,json:JSON.stringify(personal.hidden)})
+ multi=null
+ selected=program=null
+ closeBox()
+}
+function hideChannel(){
+ saveVisibility(new Set([...(personal.hidden||[]),favoriteID(channelTarget)]))
+}
+function manageVisibility(){
+ const hidden=new Set(personal.hidden||[])
+ const prefix=kind+':'
+ const groups=data.page?.groups||[...new Set(all.map(i=>i.group).filter(Boolean))]
+ const entries=new Map()
+ for(const key of hidden){
+  if(key.startsWith(prefix))entries.set(key,key.slice(prefix.length))
+  if(kind==='live'&&key.startsWith('L:'))entries.set(key,'Channel · '+key.slice(2,key.lastIndexOf('|')))
+ }
+ for(const name of groups)entries.set(prefix+name,name)
+ box(`<section id="visibilityPanel">${dialogTitle('Hidden groups'+(kind==='live'?' and channels':''),'')}
+ <p>${esc(sourceName(active))} · ${searchKinds[kind]}. Select what to hide from browsing and search.</p>
+ <input type="search" id="findGroup" placeholder="Find a group or hidden channel" aria-label="Filter groups">
+ <div class="scroll" id="hiddenChoices"></div>
+ <div class="row actions">${btn('Show all','', 'clear blue')}<button id="saveHidden" class="push primary">Done</button></div></section>`)
+ function draw(){
+  const q=$('findGroup').value.trim().toLowerCase()
+  const list=$('hiddenChoices')
+  list.replaceChildren()
+  for(const [key,label] of entries){
+   if(!label.toLowerCase().includes(q))continue
+   const row=document.createElement('label'),box=document.createElement('input')
+   box.type='checkbox'
+   box.checked=hidden.has(key)
+   box.onchange=()=>box.checked?hidden.add(key):hidden.delete(key)
+   row.append(box,document.createTextNode(label))
+   list.append(row)
+  }
+  if(!list.childElementCount)list.textContent=q?'No matches.':'No groups to hide.'
+ }
+ $('visibilityPanel').querySelector('.actions button').onclick=()=>{for(const k of entries.keys())hidden.delete(k);draw()}
+ $('findGroup').oninput=draw
+ $('saveHidden').onclick=()=>saveVisibility(hidden)
+ draw()
+}
+let reminders=[],guideHits=[]
+function reminderFor(p){
+ return reminders.find(r=>r.source===p.source&&r.key===p.key&&Math.abs(r.start-p.start)<1)
+}
+function setReminder(p){
+ const r=reminderFor(p)
+ if(r)return send('remind',{cancel:r.id})
+ if(p.start<=now())return notice({message:'This program has started.'})
+ send('remind',{id:p.source,key:p.key,start:String(p.start),title:p.title,channel:p.channel})
+}
+function detailReminder(){
+ const {item,listing}=detailListing
+ return {...listing,source:active,key:favoriteID(item),channel:item.title}
+}
+function reminderButton(i,p){
+ if(p.start<=now())return ''
+ const r=reminderFor({...p,source:active,key:favoriteID(i)})
+ return btn(r?'Cancel reminder':'Remind me','setReminder(detailReminder())',r?'blue':'','','Notify five minutes before this program starts')
+}
+function reminderState({json}){
+ reminders=JSON.parse(json).sort((a,b)=>a.start-b.start)
+ if($('detailSchedule')&&detailListing)$('detailSchedule').innerHTML=planControls(detailListing.item,detailListing.listing)
+ if($('reminders'))drawReminders()
+ refreshReminderButtons()
+}
+function refreshReminderButtons(){
+ for(const el of document.querySelectorAll('[data-reminder]')){
+  const hit=guideHits[+el.dataset.reminder]
+  if(hit)el.textContent=reminderFor(hit)?'Cancel reminder':'Remind me'
+ }
+}
+function showReminders(){
+ box(`<section>${dialogTitle('Program reminders','')}<p>Relay alerts you five minutes before a program starts, or immediately if it starts sooner.</p><div id="reminders"></div></section>`)
+ drawReminders()
+}
+function drawReminders(){
+ $('reminders').innerHTML=reminders.map((r,n)=>`<div class="row prefRow"><div class="grow ell">${esc(r.title)}<small class="ell">${esc(r.channel)} · ${esc(sourceName(r.source))} · ${date(r.start)} · ${time(r.start)}</small></div>${btn('Cancel','setReminder(reminders['+n+'])','clear blue')}</div>`).join('')||'<p>Choose Remind me on a future program in the guide or Guide search.</p>'
+}
+function guideResults({token,json,count,partial}){
+ if(!modal.open||searchKind!=='guide'||!$('searchList')||token!==String(searchSerial))return
+ const list=$('searchList'),y=Number(list.dataset.scroll)||0
+ guideHits=JSON.parse(json)
+ $('hitCount').textContent=count.toLocaleString()+(count===1?' airing':' airings')
+ list.innerHTML=(partial?'<p>Some playlists could not be searched.</p>':'')+guideHits.map((p,n)=>`<div class="airing">
+ <button data-result="${n}" onclick="openAiring(${n})"><span class="grow ell">${esc(p.title)}${p.subtitle?' · '+esc(p.subtitle):''}
+ <small class="ell">${esc(p.channel)} · ${esc(sourceName(p.source))}</small>
+ <small>${p.start<=now()?'On now':date(p.start)} · ${span(p)}</small></span>${icon('right')}</button>
+ ${p.start>now()?`<button class="blue" data-reminder="${n}" onclick="setReminder(guideHits[${n}])">${reminderFor(p)?'Cancel reminder':'Remind me'}</button>`:''}</div>`).join('')
+ if(!count)list.innerHTML+='<p>No matching programs. Check your TV guides in Settings → Playlists.</p>'
+ if(guideHits.length<count)list.innerHTML+='<button onclick="runSearch(guideHits.length+60)">Show more</button>'
+ list.scrollTop=y
+ if(openWhenReady){openWhenReady=false;list.querySelector('[data-result]')?.click()}
+}
+function openAiring(n){
+ const p=guideHits[n]
+ rememberResults(n)
+ box(`<section>${dialogTitle(p.title,'backToResults()')}<p>${esc(p.channel)} · ${esc(sourceName(p.source))}<br>${date(p.start)} · ${span(p)}</p>
+ <p>${esc(p.subtitle)}</p><div class="row actions">
+ ${p.start>now()?`<button data-reminder="${n}" onclick="setReminder(guideHits[${n}])">${reminderFor(p)?'Cancel reminder':'Remind me'}</button>`:''}
+ <button id="tuneAiring" class="primary push">Watch channel live</button></div></section>`)
+ $('tuneAiring').onclick=()=>{closeBox();send('play',{id:p.source,item:p.item})}
+}
 
 send('ready')
 </script>
