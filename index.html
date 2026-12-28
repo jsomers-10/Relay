@@ -1971,7 +1971,11 @@ let software={current:'',latest:'',message:'',busy:false}
 function renderUpdate(){
  const row=$('softwareUpdate')
  if(!row)return
- row.innerHTML='<div class="grow">Relay 3.1.0 · Beta 1<small>Local beta · Automatic updates are off</small></div>'
+ const action=software.latest?'Download and Install':'Check for Updates'
+ row.innerHTML=`<div class="grow">Relay ${esc(software.current)}
+  <small role="status">${esc(software.message)}</small></div>
+  ${software.latest&&!software.busy?btn('Check for Updates',"send('checkUpdates')",'clear'):''}
+  <button ${software.busy?'disabled':''} onclick="${software.latest?'offerUpdate()':"send('checkUpdates')"}">${action}</button>`
 }
 function offerUpdate(){
  box(`<div id="updatePrompt"><h2>Relay ${esc(software.latest)} is available</h2>

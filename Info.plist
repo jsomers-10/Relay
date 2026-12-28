@@ -3,11 +3,11 @@
 <key>CFBundleName</key><string>Relay</string>
 <key>CFBundleIdentifier</key><string>local.relay.iptv</string>
 <key>CFBundleExecutable</key><string>Relay</string>
-<key>CFBundleDisplayName</key><string>Relay Beta</string>
-<key>CFBundleGetInfoString</key><string>Relay 3.1.0 Beta 1</string>
+<key>CFBundleDisplayName</key><string>Relay</string>
+<key>CFBundleGetInfoString</key><string>Relay 3.1.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>Relay</string>
-<key>CFBundleVersion</key><string>66</string>
+<key>CFBundleVersion</key><string>67</string>
 <key>CFBundleShortVersionString</key><string>3.1.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>

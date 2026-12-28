@@ -1,8 +1,8 @@
 # Relay
 
-## 3.1.0 Beta 1
+## 3.1.0
 
-Quit Relay before opening this local beta. Both versions use the same library. Automatic updates are disabled for the beta.
+Quit any running Relay beta before opening the stable app. Both versions use the same library.
 
 - **Channel surfing** · In the live player, press ↑ for the next channel, ↓ for the previous one or L to return to the last channel watched. Change these under Settings → Playback → Keyboard shortcuts. Stop a manual recording before switching channels.
 - **Guide search** · Press ⌘K and choose Guide. Search titles and subtitles of current and upcoming programs across your playlists.
@@ -99,7 +99,7 @@ Choose **Settings → Live TV → Live TV layout** to switch between Guide and L
 
 Use **⌘K** or the magnifying glass next to Downloads to search all playlists. In a library dropdown, type the start of a name or navigate with the arrow keys. Escape closes the dropdown.
 
-## Playback settings in Relay 3.1.0 Beta 1
+## Playback settings in Relay 3.1.0
 
 Open the gear just left of Picture in Picture. Choose a playback speed from 0.5× to 2× for movies, episodes and recordings. The sleep timer stops playback after 5 to 120 minutes and continues across automatic episode changes. Select Off to cancel it.
 

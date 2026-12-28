@@ -711,6 +711,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard let window else { return true }
 
+        if !window.isVisible { updater.check(automatic:true) }
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         restoreTMDB()
@@ -1162,7 +1163,10 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
         case "playRecording","exportRecording","stopRecording","deleteRecording":
             Recordings.shared.handle(op,a["recording"] ?? "",export:beginDownload)
         case "recordings":sendRecordings()
+        case "checkUpdates": updater.check(automatic:false)
+        case "installUpdate": updater.install()
         case "ready":
+            updater.check(automatic:true)
             sendReminders()
             emit("setWindowLayout",["compact":windowGrip?.compact ?? false])
             sendHistory();sendRecordings()
