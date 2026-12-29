@@ -1,10 +1,10 @@
 # Relay Android TV
 
-## M1 analysis complete · awaiting architecture approval
+## M1 and M2 complete · awaiting M3 approval
 
 Isolated android-tv worktree from GitHub main c0c32c1 (3.1.1). Leave the separate 3.2 beta checkout and its local edits untouched. Recheck desktop changes before signing off parity.
 
-## Proposed design
+## Approved design
 
 One Kotlin app module, Gradle wrapper, minSdk 24. Compose for TV with lazy lists, explicit focus restoration and remote input. Use native Views if profiling on low-end TVs shows unacceptable focus latency. Media3 ExoPlayer with HLS and a video surface, one active player for ordinary viewing. No backend. WKWebView and Capacitor would still need a replacement Swift bridge, native playback and TV focus handling.
 
@@ -15,15 +15,16 @@ One Kotlin app module, Gradle wrapper, minSdk 24. Compose for TV with lazy lists
 
 ## Acceptance checkpoints
 
-2. Verify wrapper, SDK and dependency versions. Build and lint a universal debug APK. Install on TV, verify launcher, branding, D-pad, focus return and Back.
+2. Completed TV foundation. See README.md, app/build.gradle.kts, MainActivity.kt, app/src/main/res and smoke.py.
 3. Import M3U/M3U8, Xtream and direct streams. Track gzip and XSPF coverage. Test invalid input, authenticated playback, fullscreen, media keys, channel changes and recovery with authorized sources.
 4. Check desktop parity against README.md including XMLTV, search, groups, favorites, watchlist, VOD, history, settings, IPTV-org, TMDB, reminders, captions and advanced playback above. Test persistence and document remaining differences.
 5. Test API 24 and modern TV, ARMv7 and ARM64 where available. Measure large catalog performance against the desktop 300k case, memory, lifecycle, interruptions and remote use at 720p through 4K.
 6. Run Android and desktop regression checks, review changes, document builds and sideloading. Add path-filtered CI and separate TV tags. Verify universal APK and signing when available. Gate publication on explicit approval.
 
-## Evidence and next action
+## M2 results and next action
 
-- Apple silicon, macOS 27.3. Android Studio, SDK platform 37.0, build tools 36.0.0, adb 37.0.3, Television_1080p API 36 ARM64 present. Use installed JDK 21 pending Gradle compatibility check. Default Java 26. SDK under ~/Library/Android/sdk, tools off PATH, no sdkmanager found. No installs.
-- Desktop swiftc Parser.swift ParserTests.swift passed M3U, HLS, VLC and XMLTV tests. No app build, APK, device run or full regression yet. No API 24 AVD installed. Verify resolved dependencies, merged manifest, lint and real Android 7 playback. If no suitable image, use a physical API 24 TV box.
-- Ponytail 5.4.0 Full applied to scope. Documentation only, no implementation or UI for separate code or Unslop review. No runtime shortcuts taken.
-- Next obtain architecture and M2 approval. Ask before any missing SDK package installation.
+- Kotlin / Compose for TV single app, local.relay.iptv.tv 0.1.0 (1). JDK 21, Gradle 9.3.1, AGP 9.1.1, platform 37.0, build tools 36.0.0. Set JAVA_HOME and ANDROID_HOME as in README.md. Default Mac Java is 26.
+- assembleDebug passed. app/build/outputs/apk/debug/app-debug.apk verified with apksigner (debug v2). aapt confirms API 24–target 37, Leanback, ARMv7, ARM64, x86 and x86_64. Lint passed with 10 warnings about dependency updates, vector size, banner densities, orientation and backups. SDK metadata version warning, no build failure.
+- Television_1080p API 36 ARM64 read-only emulator passed installation, launcher tile and remote launch, 12 smoke.py focus checks and Back to launcher. No JVM unit tests yet. API 24 AVD absent, physical devices and other resolutions untested. M1 desktop parser tests passed, desktop unchanged.
+- Ponytail Full review found no blocking issues in the four-section shell. Unslop visual check informed copy and illustration spacing. Static empty states only. No playlist import, player, signing for release or CI yet.
+- Stop for M3 approval. Next verify Media3 dependencies against minSdk 24 and port parser fixtures before implementing imports and playback.
