@@ -1103,7 +1103,7 @@ function home(){
  if(!data){
   html=libraryLoadError?
    `<div class="starter"><h2>Couldn’t open your playlist</h2><p role="alert">${esc(libraryLoadError)}</p><div class="row">${btn('Retry','retryLibrary()','primary')}${btn('Manage playlists',"settings('Playlists')")}</div></div>`:
-   `<div class="starter"><h1>Welcome to Relay</h1><p>Choose a playlist file or link, or open a single live stream.</p><div class="row">${btn('Add playlist','edit()','primary','add')}${btn('Open direct stream','edit(false,{direct:true})','','play')}</div></div>`
+   `<div class="starter"><h1>Welcome to Relay</h1><p>Add a playlist or Xtream account, or open a single live stream.</p><div class="row">${btn('Add playlist','edit()','primary','add')}${btn('Open direct stream','edit(false,{direct:true})','','play')}</div></div>`
  }else{
   html+='<h2>Continue watching</h2>'+(vod.length?'<div id="continue">'+vod.map(resumeCard).join('')+'</div>':'<p>Your movies and episodes will appear here when you start watching.</p>')
   if(live.length)html+='<h2>Recent channels</h2><div class="strip" id="last">'+live.map(i=>`<button class="lastChannel" onclick="watchRecent(${recent.indexOf(i)})">${art(i,i.logo)}<span class="ell">${esc(i.title)}</span><small class="ell">${esc(sourceName(i.source))}</small></button>`).join('')+'</div>'
@@ -1478,14 +1478,28 @@ function download(i){
  downloads()
 }
 function downloads(){
- box(`<div class="row space"><h2 style="margin:0">Downloads</h2>${btn('Show in Finder',"send('folder')",'push')}${btn('','closeBox()','clear','close','Close')}</div><p>MP4 files are saved in Downloads/Relay</p><div id="jobs"></div>`)
+ box(`<div class="row space"><h2 style="margin:0">Downloads</h2>${btn('Show in Finder',"send('folder')",'push')}${btn('','closeBox()','clear','close','Close')}</div>
+ <div id="jobs"></div>
+ <h3>Offline library</h3><p>Play files saved in Downloads/Relay without a connection.</p>
+ <div id="offline" aria-live="polite"><p>Checking downloads…</p></div>`)
  downloadState({jobs});send('downloads')
+}
+function offlineState({files,error}){
+ if(!$('offline'))return
+ $('offline').innerHTML=files.map(f=>{
+  const action=(label,op,restart=false,style='clear')=>btn(label,`send('${op}',{file:'${f.id}',restart:'${restart}'})`,style)
+  const progress=f.position>0?`<small>${runtime(f.position)}${f.duration?' of '+runtime(f.duration):''}</small>`:''
+  return `<div class="row job"><div class="grow"><h3 class="ell" title="${esc(f.title)}">${esc(f.title)}</h3>${progress}</div>
+  ${f.position>0?action('Start over','playOffline',true):''}
+  ${action('Reveal','revealOffline')}
+  ${action(f.position>0?'Resume':'Play','playOffline',false,'primary')}</div>`
+ }).join('')||`<p>${esc(error||'No completed downloads yet.')}</p>`
 }
 function downloadState(v){
  jobs=v.jobs
  if($('downloads'))$('downloads').classList.toggle('working',jobs.some(j=>j.running))
  if(!$('jobs'))return
- $('jobs').innerHTML=jobs.map(j=>`<div class="row job"><div class="grow"><h3 class="ell">${esc(j.title)}</h3>${j.running?`<progress aria-label="Download progress" max="1" ${j.fraction>=0?'value="'+j.fraction+'"':''}></progress>`:''}<small>${esc(j.status)}</small></div>${j.running?btn('Cancel',"send('cancelDownload',{job:'"+j.id+"'})"):j.complete?btn('Reveal',"send('reveal',{job:'"+j.id+"'})"):''}</div>`).join('')||'<p>No downloads this session</p>'
+ $('jobs').innerHTML=jobs.filter(j=>!j.complete).map(j=>`<div class="row job"><div class="grow"><h3 class="ell">${esc(j.title)}</h3>${j.running?`<progress aria-label="Download progress" max="1" ${j.fraction>=0?'value="'+j.fraction+'"':''}></progress>`:''}<small>${esc(j.status)}</small></div>${j.running?btn('Cancel',"send('cancelDownload',{job:'"+j.id+"'})"):''}</div>`).join('')
 }
 function saved({token}={}){if(!token||String(formSerial)===token&&$('form'))closeBox()}
 function picked({field,url}){$(field).value=url}
@@ -1845,7 +1859,7 @@ function searchTitle({id,token,json}){
 }
 function header(){
  $('leading').innerHTML=`<button type="button" class="brand" title="Home" aria-label="Relay Home" onclick="openHome()"><svg viewBox="1 0 30 30" style="fill:currentColor;stroke:none"><rect x="1" y="3" width="26" height="5" rx="2"/><rect x="1" y="13" width="16" height="5" rx="2"/><rect x="1" y="23" width="10" height="5" rx="2"/><path fill="white" d="M20 14l10 7-10 7z"/></svg>Relay</button>`+(data&&!homeOpen?`<nav>${[['live','Live TV'],['movie','Movies'],['series','TV shows']].map(([k,t])=>btn(t,"tab('"+k+"')",kind==k?'sel':'',k)).join('')}</nav>`:'')
- $('trailing').innerHTML=(data?'<div class="push"></div>'+`<select aria-label="Playlist" id="source" onchange="switchSource(this.value)">${options(state.sources.map(s=>[s.id,s.name]),state.active)}</select>`:'<div class="push"></div>')+btn('',"universalSearch()",'clear','search','Search all playlists ('+personal.keys.search+')')+btn('','showReminders()','clear','bell','Reminders')+`<button id="downloads" title="Downloads" aria-label="Downloads" class="clear ${jobs.some(j=>j.running)?'working':''}" onclick="downloads()">${icon('download')}</button>`+btn('','settings()','clear','settings','Settings')
+ $('trailing').innerHTML=(data?'<div class="push"></div>'+`<select aria-label="Playlist" id="source" onchange="switchSource(this.value)">${options(state.sources.map(s=>[s.id,s.name]),state.active)}</select>`:'<div class="push"></div>')+btn('',"universalSearch()",'clear','search','Search all playlists ('+personal.keys.search+')')+btn('','showReminders()','clear','bell','Reminders')+`<button id="downloads" title="Downloads and offline library" aria-label="Downloads" class="clear ${jobs.some(j=>j.running)?'working':''}" onclick="downloads()">${icon('download')}</button>`+btn('','settings()','clear','settings','Settings')
  choices($('head'));updateGrip()
 }
 let hoverTimer,hoverChannel
@@ -2013,11 +2027,54 @@ function settings(section=settingsSection){
 }
 function edit(existing=false,s={}){
  ++formSerial
- editID=existing?s.id:'' 
- box(`<form id="form"><h2>${existing?'Edit playlist':s.direct?'Open direct stream':'Add playlist'}</h2><label for="direct">Source type</label><select id="direct"><option value="false">Playlist or HLS manifest</option><option value="true" ${s.direct?'selected':''}>Direct stream (VLC or HLS)</option></select><label for="name">Name</label><input required id="name" placeholder="Home" value="${esc(s.name)}">${[['url','URL or local file'],['epg','TV guide (optional)']].map(([k,t])=>`<label for="${k}">${t}</label><div class="row"><input id="${k}" ${k=='url'?'required':''} placeholder="${k==='epg'?'XMLTV link or file':'https://'}" value="${esc(s[k])}" ><button type="button" onclick="send('file',{field:'${k}'})">Browse</button></div>`).join('')}<p>Use direct stream for continuous HTTP feeds, RTSP, UDP or VLC links. Leave the guide blank to use the playlist or provider guide automatically.</p><div id="importError" role="alert"></div><div class="row actions">${existing?'<button type="button" class="danger" onclick="removeBox()">Delete</button>':''}<button class="push" type="button" onclick="closeBox()">Cancel</button><button class="primary" id="save">Save playlist</button></div></form>`)
- $('direct').onchange=()=>{if(!existing)$('form').querySelector('h2').textContent=$('direct').value==='true'?'Open direct stream':'Add playlist';setStatus(state)}
- $('form').onsubmit=e=>{e.preventDefault();$('importError').textContent='';for(const field of [$('name'),$('url'),$('epg')])field.removeAttribute('aria-invalid');const [name,url,epg]=['name','url','epg'].map(k=>$(k).value.trim());if(!name||!url)return importError({token:String(formSerial),field:name?'url':'name',message:name?'Enter a link or select a file.':'Enter a name.'});send('save',{token:String(formSerial),name,url,epg,id:editID,direct:$('direct').value})}
- setStatus(state)
+ editID=existing?s.id:''
+ const link=(k,label,placeholder)=>`<label for="${k}">${label}</label><div class="row"><input id="${k}" placeholder="${placeholder}" value="${esc(s[k])}"><button type="button" onclick="send('file',{field:'${k}'})">Browse</button></div>`
+ box(`<form id="form"><h2></h2>
+ <label for="direct">Source type</label><select id="direct">${options([['false','Playlist or HLS manifest'],['xtream','Xtream Codes'],['true','Direct stream (VLC or HLS)']],s.xtream?'xtream':String(!!s.direct))}</select>
+ <label for="name">Name</label><input required id="name" placeholder="Home" value="${esc(s.name)}">
+ <div id="playlistLink">${link('url','URL or local file','https://')}</div>
+ <div id="xtreamFields" hidden>
+ <label for="server">Server address</label><input id="server" autocapitalize="none" spellcheck="false" placeholder="https://example.com:8443" value="${esc(s.server)}">
+ <div class="row"><div class="grow"><label for="username">Username</label><input id="username" autocomplete="username" autocapitalize="none" spellcheck="false" value="${esc(s.username)}"></div>
+ <div class="grow"><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" placeholder="${s.xtream?'Keep saved password':''}"></div></div>
+ <p id="transport" hidden>HTTP sends your login without encryption. Use HTTPS if your provider supports it.</p>
+ </div>
+ ${link('epg','TV guide (optional)','XMLTV link or file')}
+ <p id="sourceHelp"></p><div id="importError" role="alert"></div>
+ <div class="row actions">${existing?'<button type="button" class="danger" onclick="removeBox()">Delete</button>':''}<button class="push" type="button" onclick="closeBox()">Cancel</button><button class="primary" id="save">Save playlist</button></div></form>`)
+ const fields=['name','url','server','username','password','epg']
+ function resetError(){
+  $('importError').textContent=''
+  for(const field of fields){$(field).removeAttribute('aria-invalid');$(field).removeAttribute('aria-describedby')}
+ }
+ $('server').oninput=()=>{if($('server').hasAttribute('aria-invalid'))resetError();$('transport').hidden=!/^http:\/\//i.test($('server').value.trim())}
+ $('direct').onchange=()=>{
+  resetError()
+  $('direct').refresh()
+  const direct=$('direct').value==='true',xtream=$('direct').value==='xtream'
+  $('form').querySelector('h2').textContent=existing?'Edit playlist':direct?'Open direct stream':'Add playlist'
+  $('playlistLink').hidden=xtream
+  $('url').required=!xtream
+  $('xtreamFields').hidden=!xtream
+  $('server').required=$('username').required=xtream
+  $('password').required=xtream&&!s.xtream
+  $('server').oninput()
+  $('sourceHelp').textContent=direct?'Use direct stream for continuous HTTP feeds, RTSP, UDP or VLC links.':'Leave the guide blank to use the playlist or provider guide automatically.'
+  setStatus(state)
+ }
+ $('direct').onchange()
+ $('form').onsubmit=e=>{
+  e.preventDefault()
+  resetError()
+  const token=String(formSerial),direct=$('direct').value
+  const payload={token,id:editID,direct}
+  for(const field of direct==='xtream'?['name','server','username','password','epg']:['name','url','epg']){
+   const input=$(field)
+   payload[field]=field==='password'?input.value:input.value.trim()
+   if(input.required&&!payload[field])return importError({token,field,message:'Enter a value for this field.'})
+  }
+  send('save',payload)
+ }
 }
 function tab(k){
  if(k==='home'){openHome();return}
@@ -2497,6 +2554,7 @@ function importError({token,field,message,savedID}){
  if(savedID){editID=savedID;$('form').querySelector('h2').textContent='Edit playlist'}
  const feedback=$('importError')
  feedback.textContent=message
+ if(['server','password','url'].includes(field)&&($('direct').value==='xtream')===(field==='url'))field='directChoice'
  const input=$(field)
  ;(input.closest('.row')||input).after(feedback)
  input.setAttribute('aria-invalid','true')

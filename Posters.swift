@@ -6,12 +6,46 @@ final class SameServer:NSObject,URLSessionTaskDelegate {
         completionHandler(request.url?.scheme=="https" && request.url?.host==old?.host && request.url?.port==old?.port ? request:nil)
     }
 }
+// PHP decodes a literal plus in a query as a space.
+extension URLComponents {
+    mutating func setProviderQuery(_ items:[URLQueryItem]) {
+        queryItems=items
+        percentEncodedQuery=percentEncodedQuery?.replacingOccurrences(of:"+",with:"%2B")
+    }
+}
+
+enum Xtream {
+    static func playlist(server:String,user:String,password:String)->String? {
+        let address=server.contains("://") ? server : "https://"+server
+        guard !server.isEmpty,!server.contains(where:{$0.isWhitespace || $0=="\\" || $0=="|"}),
+              var parts=URLComponents(string:address),
+              ["https","http"].contains(parts.scheme?.lowercased() ?? ""),
+              parts.host?.isEmpty==false,parts.user==nil,parts.password==nil,
+              parts.query==nil,parts.fragment==nil,(1...65535).contains(parts.port ?? 443),
+              !user.isEmpty,!password.isEmpty else{return nil}
+        while parts.percentEncodedPath.hasSuffix("/") {parts.percentEncodedPath.removeLast()}
+        if !parts.path.hasSuffix("/get.php") {parts.percentEncodedPath+="/get.php"}
+        parts.setProviderQuery([.init(name:"username",value:user),.init(name:"password",value:password),
+                                .init(name:"type",value:"m3u_plus"),.init(name:"output",value:"ts")])
+        return parts.url?.absoluteString
+    }
+    static func fields(_ playlist:String)->(server:String,user:String,password:String)? {
+        guard var parts=URLComponents(string:playlist),parts.path.hasSuffix("/get.php"),
+              let fields=parts.queryItems,let user=fields.first(where:{$0.name=="username"})?.value,
+              let password=fields.first(where:{$0.name=="password"})?.value else{return nil}
+        parts.query=nil
+        parts.percentEncodedPath=String(parts.percentEncodedPath.dropLast(8))
+        guard let server=parts.string else{return nil}
+        return (server,user,password)
+    }
+}
+
 enum SeriesPosters {
     static func endpoint(_ source:String,guide:Bool=false)->URL?{
         guard var parts=URLComponents(string:source),parts.scheme?.lowercased()=="https",parts.path.hasSuffix("/get.php"),
               let fields=parts.queryItems,let user=fields.first(where:{$0.name=="username"}),let pass=fields.first(where:{$0.name=="password"}) else{return nil}
         parts.path=String(parts.path.dropLast(7))+(guide ? "xmltv.php":"player_api.php")
-        parts.queryItems=guide ? [user,pass]:[user,pass,URLQueryItem(name:"action",value:"get_series")]
+        parts.setProviderQuery(guide ? [user,pass]:[user,pass,URLQueryItem(name:"action",value:"get_series")])
         parts.fragment=nil
         return parts.url
     }

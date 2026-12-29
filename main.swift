@@ -8,7 +8,7 @@ struct Source: Codable {
     var name: String
     var url: String
     var epg: String
-    var catalog:String?,direct:Bool?
+    var catalog:String?,direct:Bool?,xtream:Bool?
     var updated: Date?
     var synced: Date?
     var guideError:String?
@@ -602,6 +602,15 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
         }
     }
     let downloadFolder=FileManager.default.urls(for:.downloadsDirectory,in:.userDomainMask)[0].appendingPathComponent("Relay",isDirectory:true)
+    var offline=OfflineLibrary()
+    func scanOffline(){
+        do {
+            try offline.scan(downloadFolder)
+            emit("offlineState",["files":offline.rows(.shared)])
+        } catch {
+            emit("offlineState",["files":[],"error":"Can’t read Downloads/Relay. Check Downloads folder access in System Settings."])
+        }
+    }
     func showDownloads(){
         emit("downloadState",["jobs":jobs.map{$0.info}])
     }
@@ -616,7 +625,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
         }
         job.changed={ [weak self,weak job] in
             self?.showDownloads()
-            if let job,job.finished != nil{self?.notice("Saved to Downloads/Relay · "+job.title)}
+            if let job,job.finished != nil{self?.scanOffline();self?.notice("Saved to Downloads/Relay · "+job.title)}
             else if let job,!job.running && !job.stopped{self?.notice(job.message)}
         }
         jobs.insert(job,at:0);showDownloads();job.start()
@@ -809,7 +818,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                         var schedules:[String:[Programme]]
                         var logos:[String:String]
                     }
-                    var v=ViewData(name:s.name,url:s.url,epg:s.epg,header:s.playlist.header,sourceText:s.playlist.sourceText,updated:s.updated,synced:s.synced,items:s.visibleItems,schedules:[:],logos:[:])
+                    var v=ViewData(name:s.name,url:s.xtream==true ? "":s.url,epg:s.epg,header:s.playlist.header,sourceText:s.playlist.sourceText,updated:s.updated,synced:s.synced,items:s.visibleItems,schedules:[:],logos:[:])
                     v.favorites=stars
                     v.direct=s.direct
                     v.automaticGuide=s.epg.isEmpty && !s.guideLinks.isEmpty
@@ -857,6 +866,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                 do {
                 try await Task.detached {
                     try encode(s).write(to:path(key),options:.atomic)
+                    if s.xtream==true {try? fm.setAttributes([.posixPermissions:0o600],ofItemAtPath:path(key).path)}
                 }.value
                 } catch {if s.catalog != old {removeCatalog(s.catalog)};throw error}
                 if old != s.catalog {removeCatalog(old);posterCache[old ?? key]=nil;posterAttempts[old ?? key]=nil}
@@ -876,7 +886,7 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                 if !backgroundRefresh && (!select || s.guideError==nil) {notice(s.name+" · "+message)}
             } catch {
                 if select {
-                    emit("importError",["token":formToken,"field":"url","message":error.localizedDescription])
+                    emit("importError",["token":formToken,"field":source.xtream==true ? "server":"url","message":error.localizedDescription])
                 } else {
                     if !playlist,let index=sources.firstIndex(where:{$0.id==key}) {
                         sources[index].guideError=error.localizedDescription
@@ -1083,7 +1093,12 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
             guard let value=a["value"],value.first=="#",value.count==7,value.dropFirst().allSatisfy({$0.isHexDigit}) else{return}
             defaults.set(value,forKey:"relayAccent");tintLogo()
         case "editSource":
-            if let s=src{emit("editSource",["guide":a["guide"] ?? "","id":s.id,"url":s.url,"epg":s.epg,"name":s.name,"direct":s.direct==true])}
+            if let s=src {
+                let fields=s.xtream==true ? Xtream.fields(s.url) : nil
+                emit("editSource",["guide":a["guide"] ?? "","id":s.id,"url":fields==nil ? s.url:"",
+                    "epg":s.epg,"name":s.name,"direct":s.direct==true,"xtream":fields != nil,
+                    "server":fields?.server ?? "","username":fields?.user ?? ""])
+            }
         case "tmdbConnect":restoreTMDB(connect:true)
         case "tmdbSetup":
             NSWorkspace.shared.open(URL(string:"https://www.themoviedb.org/settings/api")!)
@@ -1201,6 +1216,18 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
         case "save":
             var s=Source(name:a["name"] ?? "",url:a["url"] ?? "",epg:a["epg"] ?? "")
             s.direct=a["direct"]=="true"
+            if a["direct"]=="xtream" {
+                let server=a["server"] ?? "",user=a["username"] ?? ""
+                var password=a["password"] ?? ""
+                if password.isEmpty,let old=src,old.xtream==true,let saved=Xtream.fields(old.url),
+                   saved.server==server,saved.user==user {password=saved.password}
+                guard let url=Xtream.playlist(server:server,user:user,password:password) else{
+                    emit("importError",["token":a["token"] ?? "","field":password.isEmpty ? "password":"server",
+                        "message":password.isEmpty ? "Enter the account password.":"Enter the server address and optional port without a playlist query."])
+                    return
+                }
+                s.xtream=true;s.url=url
+            }
             if let old=src {
                 s.id=old.id
                 if old.url==s.url && old.epg==s.epg {s.guide=old.guide;s.synced=old.synced}
@@ -1272,7 +1299,15 @@ final class Relay:NSObject,NSApplicationDelegate,NSWindowDelegate,WKScriptMessag
                 let chunk=try h.read(upToCount:131072) ?? Data()
                 emit("rawPage",["text":String(data:chunk,encoding:.utf8) ?? String(decoding:chunk,as:UTF8.self),"offset":offset,"length":length])
             }catch{notice(error.localizedDescription)}
-        case "downloads":showDownloads()
+        case "downloads":showDownloads();scanOffline()
+        case "playOffline","revealOffline":
+            guard let id=a["file"],let file=offline.files[id],OfflineLibrary.available(file) else{
+                scanOffline();notice("File unavailable. Check Downloads/Relay.");return
+            }
+            if op=="revealOffline" {NSWorkspace.shared.activateFileViewerSelecting([file]);return}
+            let item=MediaItem(title:file.deletingPathExtension().lastPathComponent,url:file.absoluteString,kind:"movie")
+            emit("closeBox")
+            playMedia(file,title:item.title,metadata:[:],ticket:WatchTicket(WatchHistory.offlineSource,item,restart:a["restart"]=="true"))
         case "folder":
             do {try fm.createDirectory(at:downloadFolder,withIntermediateDirectories:true);NSWorkspace.shared.open(downloadFolder)}
             catch {notice("Cannot open the Downloads folder.")}

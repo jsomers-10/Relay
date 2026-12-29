@@ -97,7 +97,7 @@ actor VODDescriptions {
         var fields=(parts.queryItems ?? []).filter{$0.name=="username" || $0.name=="password"}
         fields.append(URLQueryItem(name:"action",value:kind=="movie" ? "get_vod_info":"get_series_info"))
         fields.append(URLQueryItem(name:kind=="movie" ? "vod_id":"series_id",value:id))
-        parts.queryItems=fields
+        parts.setProviderQuery(fields)
         return parts.url
     }
     private static func fetch(_ url:URL) async throws->Details{

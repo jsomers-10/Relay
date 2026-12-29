@@ -36,15 +36,23 @@ extension MediaItem {
 
 final class WatchHistory {
     static let shared=WatchHistory()
+    static let offlineSource="offline"
     private let file:URL
     private var entries=[WatchEntry]()
     private var removed=Set<String>()
     var changed:(()->Void)?
+    func offlineProgress()->[String:(position:Double,duration:Double)] {
+        var result=[String:(position:Double,duration:Double)]()
+        for entry in entries where entry.source==Self.offlineSource {
+            result[entry.item.title]=(entry.position,entry.duration)
+        }
+        return result
+    }
     var rows: [[String:Any]] {
         // Entries are newest first. Keep every episode's progress available
         // to the episode browser while showing only one card per series.
         var seen = Set<String>()
-        return entries.map { entry in
+        return entries.filter{$0.source != Self.offlineSource}.map { entry in
             var row = entry.row
             if let key = entry.seriesKey {
                 row["continueWatching"] = entry.superseded != true && seen.insert(key).inserted

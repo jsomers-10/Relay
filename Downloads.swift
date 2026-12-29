@@ -225,3 +225,29 @@ final class MovieDownload {
         }
     }
 }
+
+// Completed downloads are promoted out of hidden work folders atomically.
+// Only native code resolves the opaque identifiers sent to the library.
+struct OfflineLibrary {
+    private(set) var files=[String:URL]()
+    static func available(_ file:URL)->Bool {
+        guard file.pathExtension.lowercased()=="mp4",
+              let info=try? file.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
+              info.isRegularFile==true,info.isSymbolicLink==false,(info.fileSize ?? 0)>0 else{return false}
+        return FileManager.default.isReadableFile(atPath:file.path)
+    }
+    mutating func scan(_ folder:URL)throws {
+        files.removeAll()
+        guard FileManager.default.fileExists(atPath:folder.path) else{return}
+        let entries=try FileManager.default.contentsOfDirectory(at:folder,includingPropertiesForKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey],options:.skipsHiddenFiles)
+        for file in entries where Self.available(file) {files[UUID().uuidString]=file}
+    }
+    func rows(_ history:WatchHistory)->[[String:Any]] {
+        let progress=history.offlineProgress()
+        return files.sorted { $0.value.lastPathComponent.localizedStandardCompare($1.value.lastPathComponent) == .orderedAscending }.map { id,file in
+            let title=file.deletingPathExtension().lastPathComponent
+            let saved=progress[title]
+            return ["id":id,"title":title,"position":saved?.position ?? 0,"duration":saved?.duration ?? 0] as [String:Any]
+        }
+    }
+}

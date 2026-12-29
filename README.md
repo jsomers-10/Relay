@@ -1,8 +1,11 @@
 # Relay
 
-## 3.1.0
+## 3.1.1
 
 Quit any running Relay beta before opening the stable app. Both versions use the same library.
+
+- **Xtream Codes** · Choose **Add playlist → Source type → Xtream Codes**. Enter a name, server address (including any port and path), username and password. Relay requests an M3U Plus playlist from the provider’s get.php endpoint. Addresses without a scheme use HTTPS. Only use HTTP if required by your provider. Credentials are part of the playlist URL stored on this Mac. Enter the password again when changing the server or username.
+- **Offline library** · Open **Downloads** in the top bar to browse completed MP4s in **Downloads/Relay**, even without a playlist or internet connection. Choose **Play**, **Resume** or **Start over**. Relay tracks progress by filename separately from streaming history. Moving or renaming a file can break that link.
 
 - **Channel surfing** · In the live player, press ↑ for the next channel, ↓ for the previous one or L to return to the last channel watched. Change these under Settings → Playback → Keyboard shortcuts. Stop a manual recording before switching channels.
 - **Guide search** · Press ⌘K and choose Guide. Search titles and subtitles of current and upcoming programs across your playlists.
@@ -99,7 +102,7 @@ Choose **Settings → Live TV → Live TV layout** to switch between Guide and L
 
 Use **⌘K** or the magnifying glass next to Downloads to search all playlists. In a library dropdown, type the start of a name or navigate with the arrow keys. Escape closes the dropdown.
 
-## Playback settings in Relay 3.1.0
+## Playback settings in Relay 3.1.1
 
 Open the gear just left of Picture in Picture. Choose a playback speed from 0.5× to 2× for movies, episodes and recordings. The sleep timer stops playback after 5 to 120 minutes and continues across automatic episode changes. Select Off to cancel it.
 
@@ -120,7 +123,7 @@ Open the gear to the left of Picture in Picture and choose **Subtitles**. Choose
 
 - Use the star on the live channel panel, a movie or show poster, or an episode’s details. Choose **Favorites** in the channel or group dropdown of the same section. Favorites are saved separately for each playlist. Star an entire show to see all seasons in Favorites, or star individual episodes to see only those episodes under the show. Removing the show star leaves any separately saved episodes in place.
 - **All groups** lists one movie per title and year and one show per title, ignoring capitalization. The shelf hides group names. Episodes with the same season and episode number appear once. Where multiple streams share the same title and year, the first matching entry represents them. Use a specific group to choose another version.
-- Open a movie or episode and select **Download MP4**. The download arrow in the top bar shows this session’s transfers. Cancel a running transfer, reveal a saved MP4 in Finder, or open **Downloads/Relay** to see files from earlier sessions. Identical filenames get numbered copies. Keep Relay open until the transfer finishes.
+- Open a movie or episode and select **Download MP4**. The download arrow in the top bar shows active transfers and the offline library. Cancel a running transfer or reveal a saved MP4 in Finder. Identical filenames get numbered copies. Keep Relay open until the transfer finishes.
 - **Settings → Library → Movie and episode downloads** defaults to **Playback speed**. Relay uses FFmpeg to read one remote title at roughly its running time, then creates the MP4 locally with AAC. Keep Relay open through conversion. Progress shows media time and a percentage when duration is available. Network buffering, seeks and HLS segments can cause bursts. Providers may still identify downloads. If a file needs seeking on a server that cannot seek, choose **Fast** and retry.
 - In **Fast** mode, for direct files, Relay shows bytes received and transfer speed. When the server reports a total size, Relay can also show progress and estimated time remaining. Large files can use two simultaneous requests when the server supports byte ranges. Relay checks each range and can fall back to a single transfer.
 - In **Fast** mode Relay keeps compatible MP4 files intact, including surround sound, after checking video and audio playback in macOS. Sources without an audio track fail this check. Conversions require FFmpeg from Homebrew, /usr/local/bin or the installed ClipGrab app. Converted files use H.264 when video conversion is needed and 48 kHz AAC audio. Conversion omits embedded subtitles and chapter metadata. Allow space for both files and grant Downloads folder access if prompted. Use content you have permission to save. Protected streams and sources that block downloads may fail.

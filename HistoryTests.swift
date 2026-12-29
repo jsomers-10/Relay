@@ -3,6 +3,16 @@ let root=URL(fileURLWithPath:FileManager.default.currentDirectoryPath+"/history-
 @main enum Unit {
  static func main()throws{
   let h=WatchHistory.shared
+  let local=MediaItem(title:"Saved film",kind:"movie")
+  let download=WatchTicket(WatchHistory.offlineSource,local)
+  download.observe(36,duration:180,seekable:true,closing:true){_ in fatalError()}
+  let reopened=WatchHistory(folder:root)
+  assert(reopened.rows.isEmpty && reopened.offlineProgress()[local.title]?.position==36)
+  var offset=0.0
+  WatchTicket(WatchHistory.offlineSource,local).observe(0,duration:180,seekable:true){offset=$0}
+  assert(offset==36)
+  download.finish()
+  assert(h.offlineProgress().isEmpty)
   let live=MediaItem(title:"Test",channelID:"1",kind:"live")
   let ep=MediaItem(title:"First",kind:"series",show:"Example",season:4,episode:1)
   var next=ep;next.episode=2
