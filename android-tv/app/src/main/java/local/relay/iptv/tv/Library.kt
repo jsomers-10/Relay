@@ -3,8 +3,6 @@ package local.relay.iptv.tv
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
@@ -36,7 +34,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-private fun Action(label: String, modifier: Modifier = Modifier, click: () -> Unit) {
+fun Action(label: String, modifier: Modifier = Modifier, click: () -> Unit) {
     Button(onClick = click, modifier = modifier, colors = ButtonDefaults.colors(
         containerColor = Color(0xFF212B37), contentColor = ink,
         focusedContainerColor = accent, focusedContentColor = background
@@ -46,7 +44,7 @@ private fun Action(label: String, modifier: Modifier = Modifier, click: () -> Un
 }
 
 @Composable
-private fun Entry(label: String, value: String, modifier: Modifier = Modifier, masked: Boolean = false, change: (String) -> Unit) {
+fun Entry(label: String, value: String, modifier: Modifier = Modifier, masked: Boolean = false, change: (String) -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val manager = LocalFocusManager.current
     BasicTextField(value, change,
@@ -76,7 +74,7 @@ private fun Entry(label: String, value: String, modifier: Modifier = Modifier, m
 }
 
 @Composable
-fun ImportScreen(catalog: Catalog, total: Int, back: () -> Unit, imported: (Int) -> Unit) {
+fun ImportScreen(catalog: Catalog, sourceId: Long, back: () -> Unit, imported: (Long) -> Unit) {
     var type by remember { mutableStateOf(Source.Playlist) }
     var url by remember { mutableStateOf("") }
     var user by remember { mutableStateOf("") }
@@ -88,12 +86,28 @@ fun ImportScreen(catalog: Catalog, total: Int, back: () -> Unit, imported: (Int)
     val first = remember { FocusRequester() }
     val field = remember { FocusRequester() }
     val submit = remember { FocusRequester() }
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            busy = true
+            scope.launch {
+                try {
+                    catalog.context.contentResolver.takePersistableUriPermission(uri,android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    imported(catalog.import(Source.Playlist,uri.toString(),allowHttp,sourceId))
+                } catch (e: CancellationException) { throw e }
+                catch (e: ImportError) { message = e.reason }
+                catch (_: Exception) { message = "Cannot open this document. Try a playlist URL." }
+                finally { busy = false }
+            }
+        }
+    }
     BackHandler(onBack = back)
     LaunchedEffect(Unit) { first.requestFocus() }
 
     Column(Modifier.fillMaxSize().background(background).verticalScroll(rememberScrollState())
         .padding(56.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text(if (total == 0) "Add playlist" else "Replace current playlist", color = ink, fontSize = 32.sp)
+        Text(if (sourceId == 0L) "Add playlist" else "Replace current playlist", color = ink, fontSize = 32.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Source.entries.forEach { source ->
                 Action(if (type == source) "✓  " + source.label else source.label,
@@ -122,13 +136,13 @@ fun ImportScreen(catalog: Catalog, total: Int, back: () -> Unit, imported: (Int)
                 Entry("Password", password, Modifier.focusProperties { down = submit }, masked = true) { password = it }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Action(if (total > 0) "Replace playlist" else "Import", Modifier.focusRequester(submit)) {
+                Action(if (sourceId > 0L) "Replace playlist" else "Import", Modifier.focusRequester(submit)) {
                     first.requestFocus()
                     busy = true
                     scope.launch {
                         try {
                             val link = if (type == Source.Xtream) xtream(url.trim(), user, password) else address(url)
-                            imported(catalog.replace(type, link, allowHttp))
+                            imported(catalog.import(type, link.toString(), allowHttp, sourceId))
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: ImportError) {
@@ -143,56 +157,14 @@ fun ImportScreen(catalog: Catalog, total: Int, back: () -> Unit, imported: (Int)
                 Action(if (allowHttp) "✓  Allow HTTP" else "Allow HTTP") { allowHttp = !allowHttp }
                 Action("Cancel", click = back)
             }
+            if (type == Source.Playlist) Action("Open local M3U or XSPF") {
+                try { picker.launch(arrayOf("*/*")) }
+                catch (_: android.content.ActivityNotFoundException) { message = "No TV document picker available. Use a playlist URL." }
+            }
             Text(message.ifEmpty {
                 if (allowHttp) "HTTP exposes login details and streams on the network."
                 else "HTTPS only. Use a trusted source you have permission to watch."
             }, color = if (message.isEmpty()) ink else Color(0xFFFFBB99), fontSize = 16.sp)
-        }
-    }
-}
-
-@Composable
-fun Channels(catalog: Catalog, position: Int, total: Int, back: () -> Unit, replace: () -> Unit, play: (Int) -> Unit) {
-    val pageSize = 50
-    var start by remember { mutableIntStateOf(position / pageSize * pageSize) }
-    BackHandler(onBack = back)
-    Column(Modifier.fillMaxSize().background(background).padding(48.dp, 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Live TV", Modifier.weight(1f), color = ink, fontSize = 30.sp)
-            if (start > 0) Action("Previous 50") { start -= pageSize }
-            if (start + pageSize < total) Action("Next 50") { start += pageSize }
-            Action("Playlists", click = replace)
-        }
-        key(start) {
-            var rows by remember { mutableStateOf<List<Channel>?>(null) }
-            LaunchedEffect(Unit) {
-                rows = try { catalog.page(start, pageSize) }
-                catch (e: CancellationException) { throw e }
-                catch (_: Exception) { emptyList() }
-            }
-            val items = rows
-            if (items == null) Text("Loading channels…", color = ink)
-            else if (items.isEmpty()) Text("Cannot read channels. Import your playlist again.", color = ink)
-            else {
-                val offset = if (position in start until start + items.size) position - start else 0
-                val focus = remember { FocusRequester() }
-                val list = rememberLazyListState(offset)
-                LaunchedEffect(items) {
-                    list.scrollToItem(offset)
-                    focus.requestFocus()
-                }
-                LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(items.size) { i ->
-                        val channel = items[i]
-                        val group = if (channel.group.isEmpty()) "" else "   ·   " + channel.group
-                        Action("${start + i + 1}     ${channel.name}$group",
-                            Modifier.fillMaxWidth().then(if (i == offset) Modifier.focusRequester(focus) else Modifier)) {
-                            play(start + i)
-                        }
-                    }
-                }
-            }
         }
     }
 }

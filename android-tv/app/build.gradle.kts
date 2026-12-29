@@ -11,14 +11,15 @@ android {
         applicationId = "local.relay.iptv.tv"
         minSdk = 24
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
     }
     buildFeatures { compose = true }
 }
 
 dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:1.9.3")
+    implementation("androidx.media3:media3-ui:1.9.3")
     implementation("androidx.media3:media3-datasource-okhttp:1.9.3")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
@@ -27,3 +28,11 @@ dependencies {
     implementation("androidx.tv:tv-material:1.0.1")
     implementation("androidx.compose.foundation:foundation:1.9.3")
 }
+
+// Share the desktop directory without packaging its workspace or private media.
+val stationAssets = tasks.register<Copy>("stationAssets") {
+    from(rootProject.file("../Stations.json"))
+    into(layout.buildDirectory.dir("stationAssets"))
+}
+android.sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("stationAssets").get().asFile)
+tasks.named("preBuild") { dependsOn(stationAssets) }

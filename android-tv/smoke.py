@@ -26,7 +26,7 @@ def expect(label, *keys):
 
 
 populated = "--populated" in sys.argv
-action = "Browse channels" if populated else "View playlists"
+action = "View guide" if populated else "View playlists"
 shell("am", "start", "-S", "-W", "-n", package + "/.MainActivity")
 try:
     expect("Live TV")
@@ -35,7 +35,10 @@ try:
     expect("Guide", "DPAD_RIGHT")
     expect(action, "DPAD_DOWN")
     if populated:
-        expect("Playlists", "DPAD_CENTER", "DPAD_UP", "DPAD_RIGHT")
+        expect("Search", "DPAD_RIGHT")
+        expect("My library", "DPAD_RIGHT")
+        expect("Playlists", "DPAD_RIGHT")
+        expect("Add playlist", "DPAD_CENTER")
     expect("✓  M3U / HLS", "DPAD_CENTER")
     expect("Xtream Codes", "DPAD_RIGHT")
     expect("Direct stream", "DPAD_RIGHT")
@@ -45,7 +48,7 @@ try:
     expect(action, "BACK")
     expect("Guide", "DPAD_UP")
     expect("TV shows", "DPAD_LEFT")
-    expect(action, "DPAD_CENTER")
+    expect("Browse shows" if populated else action, "DPAD_CENTER")
     expect("TV shows", "BACK")
     expect("Live TV", "BACK")
 finally:

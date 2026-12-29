@@ -34,7 +34,13 @@ private val sections = listOf(
 )
 val ink = Color(0xFFF1F5FA)
 val background = Color(0xFF111419)
-val accent = Color(0xFF79BAFF)
+private val colors = listOf(Color(0xFF79BAFF),Color(0xFF80DEC4),Color(0xFFFFCB85),Color(0xFFC6A9FF))
+private var tint by mutableIntStateOf(0)
+val accent get() = colors[tint]
+fun changeAccent(catalog: Catalog) {
+    tint = (tint+1)%colors.size
+    catalog.settings.edit().putInt("accent",tint).apply()
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -48,36 +54,45 @@ private fun Relay() {
     var selected by rememberSaveable { mutableIntStateOf(0) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val catalog = remember { Catalog(context.applicationContext) }
+    var screen by remember { mutableStateOf("Home") }
+    var source by remember { mutableLongStateOf(0) }
     var total by remember { mutableIntStateOf(-1) }
-    var importing by rememberSaveable { mutableStateOf(false) }
-    var browsing by rememberSaveable { mutableStateOf(false) }
-    var playing by rememberSaveable { mutableStateOf(false) }
-    var position by rememberSaveable { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
-        total = try { catalog.size() } catch (_: android.database.sqlite.SQLiteException) { 0 }
-    }
-    var inContent by rememberSaveable { mutableStateOf(false) }
+    var failure by remember { mutableStateOf(false) }
+    var reload by remember { mutableIntStateOf(0) }
     val tabs = remember { sections.map { FocusRequester() } }
     val action = remember { FocusRequester() }
-
-    if (total < 0) return
-    if (importing) {
-        ImportScreen(catalog, total, { importing = false }) {
-            total = it
-            position = 0
-            selected = 0
-            importing = false
-            browsing = true
+    var inContent by rememberSaveable { mutableStateOf(false) }
+    var shelf by remember { mutableStateOf(Shelf()) }
+    val kinds = listOf("live","movie","series","guide")
+    fun home() { reload++; screen = "Home" }
+    fun open(value: Shelf) { shelf = value; screen = "Browse" }
+    LaunchedEffect(reload) {
+        try { total = catalog.initialize(); tint = catalog.settings.getInt("accent",0) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { failure = true }
+    }
+    if (failure) {
+        Panel("Could not open your library",{ ((context as? android.app.Activity)?.finish()) }) {
+            Action("Retry",it) { failure = false; reload++ }
         }
         return
     }
-    if (total > 0 && browsing) {
-        if (playing) Playback(catalog, position, total, { position = it }) { playing = false }
-        else Channels(catalog, position, total, { browsing = false }, { importing = true }) {
-            position = it
-            playing = true
+    if (total < 0) return
+    when (screen) {
+        "Import" -> {
+            ImportScreen(catalog,source,{ screen = if(total == 0) "Home" else "Playlists" }) {
+                selected = 0
+                reload++
+                open(Shelf(source=it,kind=""))
+            }
+            return
         }
-        return
+        "Playlists" -> {
+            Providers(catalog,::home,{ source = it; screen = "Import" }) { open(Shelf(source=it,kind="")) }
+            return
+        }
+        "Settings" -> { Settings(catalog,::home); return }
+        "Browse" -> { Browser(catalog,shelf,::home) { screen = "Playlists" }; return }
     }
     BackHandler(inContent || selected != 0) {
         when {
@@ -127,15 +142,15 @@ private fun Relay() {
                 fontSize = 46.sp, lineHeight = 54.sp, color = ink, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(12.dp))
             Text(
-                if (total > 0 && selected == 0) "Channels available  ·  $total"
-                else if (total > 0) "This preview supports live TV only."
+                if (total > 0) listOf("Browse channels, groups and favorites.", "Pick a movie or continue watching.", "Browse shows by season and episode.", "Explore now and next on your channels.")[selected]
                 else sections[selected].second,
                 modifier = Modifier.width(355.dp),
                 fontSize = 18.sp, lineHeight = 26.sp, color = Color(0xFFB6C3D2)
             )
             Spacer(Modifier.height(28.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(
-                onClick = { if (total > 0) browsing = true else importing = true },
+                onClick = { if (total > 0) open(Shelf(kind=kinds[selected])) else { source = 0; screen = "Import" } },
                 modifier = Modifier.focusRequester(action)
                     .focusProperties { up = tabs[selected] }
                     .onFocusChanged { if (it.isFocused) inContent = true },
@@ -143,7 +158,14 @@ private fun Relay() {
                     containerColor = Color(0xFF283544), contentColor = ink,
                     focusedContainerColor = accent, focusedContentColor = background
                 )
-            ) { Text(if (total > 0) "Browse channels" else "View playlists", fontSize = 16.sp) }
+            ) { Text(if (total > 0) listOf("Browse channels","Browse movies","Browse shows","View guide")[selected] else "View playlists", fontSize = 16.sp) }
+            if (total > 0) {
+                Action("Search") { open(Shelf(collection="Search")) }
+                Action("My library") { open(Shelf(collection="Favorites")) }
+                Action("Playlists") { screen = "Playlists" }
+            }
+            Action("Settings") { screen = "Settings" }
+            }
         }
     }
 }

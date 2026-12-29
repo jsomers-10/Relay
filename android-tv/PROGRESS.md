@@ -1,6 +1,6 @@
 # Relay Android TV
 
-## M1–M3 complete · awaiting M4 approval
+## M1–M3 complete · M4 TV parity build ready for review
 
 Isolated android-tv worktree from GitHub main c0c32c1 (3.1.1). Leave the separate 3.2 beta checkout and its local edits untouched. Recheck desktop changes before signing off parity.
 
@@ -17,14 +17,16 @@ One Kotlin app module, Gradle wrapper, minSdk 24. Compose for TV with lazy lists
 
 2. Completed TV foundation. See README.md, app/build.gradle.kts, MainActivity.kt, app/src/main/res and smoke.py.
 3. Completed live MVP. Playlist.kt parses network lists, Catalog.kt encrypts SQLite rows, Library.kt handles entry and paging, Playback.kt runs one foreground Media3 player.
-4. Check desktop parity against README.md including XMLTV, search, groups, favorites, watchlist, VOD, history, settings, IPTV-org, TMDB, reminders, captions and advanced playback above. Test persistence and document remaining differences.
+4. Core library, guide and playback flows implemented. Review outstanding desktop differences in README.md before calling parity complete.
 5. Test API 24 and modern TV, ARMv7 and ARM64 where available. Measure large catalog performance against the desktop 300k case, memory, lifecycle, interruptions and remote use at 720p through 4K.
 6. Run Android and desktop regression checks, review changes, document builds and sideloading. Add path-filtered CI and separate TV tags. Verify universal APK and signing when available. Gate publication on explicit approval.
 
-## M3 results and next action
+## M4 results and next action
 
-- Debug 0.2.0 (2), local.relay.iptv.tv. Gradle 9.3.1, AGP 9.1.1, JDK 21, SDK 37, Media3 1.9.3, OkHttp 4.12.0. See README.md for build and sideload. Universal app/build/outputs/apk/debug/app-debug.apk verified with apksigner. API 24 minimum, ARMv7 and ARM64 included.
-- Build and six JVM tests passed (PlaylistTest.kt). Lint passed with 14 warnings covering versions, TV artwork, screen orientation and backup. No desktop changes. M1 desktop parser tests and M2 launcher checks previously passed.
-- API 36 ARM64 Television_1080p emulator, local synthetic sources only. Verified Xtream request, custom cookie and User-Agent, direct rolling HLS, fullscreen, pause/play, channel switching, retry after 404, Back focus, suspend/resume, cold catalog reload, invalid import rollback and 103 channels across three pages including wraparound. Populated smoke.py passed 15 focus checks.
-- Ponytail Full review tightened truncated-input rejection and header scope. Unslop visual pass improved form focus and copy. One catalog, 50-row pages, explicit HTTP opt-in, manual refresh by reimport, default Media3 retries. No provider accounts, audible audio, API 24, ARMv7 hardware or physical TVs tested. No release signing or CI.
-- Stop for M4 approval. Next map feature parity starting with XMLTV and playlist management. XSPF, local files, non-HTTP protocols, VOD classification, multiple sources and advanced player controls remain outstanding.
+- Debug 0.3.0 (3), local.relay.iptv.tv. Gradle wrapper 9.3.1, AGP 9.1.1, JDK 21, SDK 37, Media3 1.9.3. Universal app/build/outputs/apk/debug/app-debug.apk verified with apksigner. API 24 minimum, ARMv7 and ARM64 included.
+- Catalog.kt migrates 0.2, stores encrypted source and stream details, indexes titles, manages refresh, guide and personal state. Metadata.kt and Xml.kt parse VOD, episodes, XMLTV and XSPF. Browser.kt, Screens.kt and Library.kt handle remote flows. Playback.kt, Downloads.kt, Extras.kt and Multiview.kt handle player options, offline MP4, integrations, reminders and concurrent video.
+- Build, 9 JVM tests, desktop parser regression and diff checks passed. Lint 0 errors, 22 warnings, including dependencies, resource densities, TV orientation, PiP and storage guidance. Deprecated notification and external subtitle APIs remain. Desktop files unchanged.
+- API 36 ARM64 emulator and synthetic fixtures. Verified 0.2 upgrade, second playlist, XSPF, XMLTV now/upcoming, search, episode ordering, favorites and watchlist retained after refresh, MP4 offline playback and Resume action, failed refresh rollback, two video tiles and 18 remote focus checks during M4. Final build rechecked search, launch and signature.
+- No real credentials used. Settings cold-restart retest blocked by automatic approval usage limit. No physical/API 24 test, real TMDB login, reminder delivery, audible audio verification, PiP, four-tile test or external file picker check.
+- Ponytail review tightened refresh protection for offline copies and header reuse. Unslop screen review caught misleading programme result labels. No repository-wide audit. Deliberate limits include on-demand metadata, foreground MP4 and provider DVR only. README.md lists remaining gaps including recordings, advanced catalog controls and Apple integrations.
+- Stop here. Review M4 differences with the user before M5. No release signing, publication or merge.

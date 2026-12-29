@@ -15,7 +15,10 @@ class Channel(
     val group: String,
     val url: HttpUrl,
     val headers: Map<String, String> = emptyMap(),
-    val hls: Boolean = false
+    val hls: Boolean = false,
+    val info: Info = Info(),
+    val id: Long = 0,
+    val resume: Long = 0
 ) {
     fun headersFor(target: HttpUrl): Map<String, String> {
         if (url.isHttps && !target.isHttps) throw IOException("Insecure stream redirect")
@@ -42,7 +45,6 @@ fun xtream(server: String, username: String, password: String): HttpUrl {
         .addQueryParameter("type", "m3u_plus").addQueryParameter("output", "ts").build()
 }
 
-private val groupPattern = Regex("""(?i)\bgroup-title\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s,]+))""")
 private val hlsTags = setOf("#EXT-X-STREAM-INF", "#EXT-X-TARGETDURATION", "#EXT-X-MEDIA-SEQUENCE",
     "#EXT-X-I-FRAME-STREAM-INF", "#EXT-X-PART-INF", "#EXT-X-PLAYLIST-TYPE")
 
@@ -64,7 +66,12 @@ fun BufferedSource.unpacked(): BufferedSource =
     if (request(2) && buffer[0] == 0x1f.toByte() && buffer[1] == 0x8b.toByte())
         GzipSource(this).buffer() else this
 
-fun parsePlaylist(source: BufferedSource, base: HttpUrl, add: (Channel) -> Unit) {
+fun parsePlaylist(source: BufferedSource, base: HttpUrl, add: (Channel) -> Unit) =
+    parsePlaylist(source, base, {}, add)
+
+fun parsePlaylist(source: BufferedSource, base: HttpUrl, guide: (HttpUrl) -> Unit, add: (Channel) -> Unit) {
+    var attrs = emptyMap<String, String>()
+    var duration = 0.0
     var title = ""
     var group = ""
     var pending = false
@@ -78,7 +85,12 @@ fun parsePlaylist(source: BufferedSource, base: HttpUrl, add: (Channel) -> Unit)
         if (line.isEmpty()) continue
         val tag = line.substringBefore(':').substringBefore(' ').uppercase()
         when {
-            tag == "#EXTM3U" -> extended = true
+            tag == "#EXTM3U" -> {
+                extended = true
+                val header = attributes(line)
+                val link = header["x-tvg-url"] ?: header["url-tvg"] ?: header["tvg-url"]
+                link?.substringBefore(',')?.takeIf { it.isNotBlank() }?.let { base.resolve(it)?.let(guide) }
+            }
             tag in hlsTags && count == 0 -> {
                 add(Channel("Live stream", "", base, hls = true))
                 return
@@ -93,7 +105,9 @@ fun parsePlaylist(source: BufferedSource, base: HttpUrl, add: (Channel) -> Unit)
                 }
                 if (comma < 0) throw ImportError("Invalid channel information.")
                 title = line.substring(comma + 1).trim()
-                group = groupPattern.find(line.take(comma))?.groupValues?.drop(1)?.joinToString("") ?: ""
+                attrs = attributes(line.take(comma))
+                duration = line.substringAfter(':').substringBefore(' ').substringBefore(',').toDoubleOrNull() ?: 0.0
+                group = attrs["group-title"].orEmpty()
             }
             tag == "#EXTGRP" -> group = line.substringAfter(':').trim()
             tag == "#EXTVLCOPT" -> headers.header(line.substringAfter(':'))
@@ -110,7 +124,10 @@ fun parsePlaylist(source: BufferedSource, base: HttpUrl, add: (Channel) -> Unit)
                     headers.header(URLDecoder.decode(it, "UTF-8"))
                 }
                 count++
-                add(Channel(title.ifBlank { "Channel $count" }.take(160), group.take(100), url, headers))
+                add(Channel(title.ifBlank { "Channel $count" }.take(160), group.take(100), url, headers,
+                    info = classify(title, group, url.encodedPath, attrs, duration)))
+                attrs = emptyMap()
+                duration = 0.0
                 title = ""
                 group = ""
                 headers = mutableMapOf()
