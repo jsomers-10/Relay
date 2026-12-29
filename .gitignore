@@ -13,6 +13,7 @@
 !/android-tv/
 /android-tv/**/build/
 /android-tv/.gradle/
+/android-tv/.kotlin/
 /android-tv/.idea/
 /android-tv/local.properties
 *.jks

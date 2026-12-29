@@ -32,9 +32,9 @@ private val sections = listOf(
     "TV shows" to "Connect a playlist to browse TV shows.",
     "Guide" to "Connect a guide to see what’s on now and what’s coming up."
 )
-private val ink = Color(0xFFF1F5FA)
-private val background = Color(0xFF111419)
-private val accent = Color(0xFF79BAFF)
+val ink = Color(0xFFF1F5FA)
+val background = Color(0xFF111419)
+val accent = Color(0xFF79BAFF)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,20 +46,47 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Relay() {
     var selected by rememberSaveable { mutableIntStateOf(0) }
-    var playlists by rememberSaveable { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val catalog = remember { Catalog(context.applicationContext) }
+    var total by remember { mutableIntStateOf(-1) }
+    var importing by rememberSaveable { mutableStateOf(false) }
+    var browsing by rememberSaveable { mutableStateOf(false) }
+    var playing by rememberSaveable { mutableStateOf(false) }
+    var position by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        total = try { catalog.size() } catch (_: android.database.sqlite.SQLiteException) { 0 }
+    }
     var inContent by rememberSaveable { mutableStateOf(false) }
     val tabs = remember { sections.map { FocusRequester() } }
     val action = remember { FocusRequester() }
 
-    BackHandler(playlists || inContent || selected != 0) {
+    if (total < 0) return
+    if (importing) {
+        ImportScreen(catalog, total, { importing = false }) {
+            total = it
+            position = 0
+            selected = 0
+            importing = false
+            browsing = true
+        }
+        return
+    }
+    if (total > 0 && browsing) {
+        if (playing) Playback(catalog, position, total, { position = it }) { playing = false }
+        else Channels(catalog, position, total, { browsing = false }, { importing = true }) {
+            position = it
+            playing = true
+        }
+        return
+    }
+    BackHandler(inContent || selected != 0) {
         when {
-            playlists -> playlists = false
             inContent -> tabs[selected].requestFocus()
             else -> tabs.first().requestFocus()
         }
     }
-    LaunchedEffect(playlists) {
-        if (playlists || inContent) action.requestFocus() else tabs[selected].requestFocus()
+    LaunchedEffect(Unit) {
+        if (inContent) action.requestFocus() else tabs[selected].requestFocus()
     }
 
     Box(Modifier.fillMaxSize().background(background)) {
@@ -72,7 +99,7 @@ private fun Relay() {
             Image(painterResource(R.drawable.relay), null, Modifier.size(48.dp))
             Text("Relay", color = ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
-            if (!playlists) sections.forEachIndexed { index, (title, _) ->
+            sections.forEachIndexed { index, (title, _) ->
                 Button(
                     onClick = {
                         selected = index
@@ -96,26 +123,27 @@ private fun Relay() {
             }
         }
         Column(Modifier.align(Alignment.CenterStart).padding(start = 56.dp)) {
-            Text(if (playlists) "Playlists" else sections[selected].first,
+            Text(sections[selected].first,
                 fontSize = 46.sp, lineHeight = 54.sp, color = ink, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(12.dp))
             Text(
-                if (playlists) "No playlists saved. Playlist import is unavailable in this build."
+                if (total > 0 && selected == 0) "Channels available  ·  $total"
+                else if (total > 0) "This preview supports live TV only."
                 else sections[selected].second,
                 modifier = Modifier.width(355.dp),
                 fontSize = 18.sp, lineHeight = 26.sp, color = Color(0xFFB6C3D2)
             )
             Spacer(Modifier.height(28.dp))
             Button(
-                onClick = { playlists = !playlists },
+                onClick = { if (total > 0) browsing = true else importing = true },
                 modifier = Modifier.focusRequester(action)
-                    .focusProperties { if (!playlists) up = tabs[selected] }
+                    .focusProperties { up = tabs[selected] }
                     .onFocusChanged { if (it.isFocused) inContent = true },
                 colors = ButtonDefaults.colors(
                     containerColor = Color(0xFF283544), contentColor = ink,
                     focusedContainerColor = accent, focusedContentColor = background
                 )
-            ) { Text(if (playlists) "Back to ${sections[selected].first}" else "View playlists", fontSize = 16.sp) }
+            ) { Text(if (total > 0) "Browse channels" else "View playlists", fontSize = 16.sp) }
         }
     }
 }

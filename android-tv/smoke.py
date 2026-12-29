@@ -1,5 +1,6 @@
 """Run against an installed debug build on a dedicated Android TV emulator."""
 import subprocess
+import sys
 import time
 import xml.etree.ElementTree as ET
 
@@ -24,18 +25,27 @@ def expect(label, *keys):
     print(label, flush=True)
 
 
+populated = "--populated" in sys.argv
+action = "Browse channels" if populated else "View playlists"
 shell("am", "start", "-S", "-W", "-n", package + "/.MainActivity")
 try:
     expect("Live TV")
     expect("Movies", "DPAD_RIGHT")
     expect("TV shows", "DPAD_RIGHT")
     expect("Guide", "DPAD_RIGHT")
-    expect("View playlists", "DPAD_DOWN")
-    expect("Back to Guide", "DPAD_CENTER")
-    expect("View playlists", "BACK")
+    expect(action, "DPAD_DOWN")
+    if populated:
+        expect("Playlists", "DPAD_CENTER", "DPAD_UP", "DPAD_RIGHT")
+    expect("✓  M3U / HLS", "DPAD_CENTER")
+    expect("Xtream Codes", "DPAD_RIGHT")
+    expect("Direct stream", "DPAD_RIGHT")
+    if populated:
+        shell("input", "keyevent", "KEYCODE_BACK")
+        time.sleep(0.6)
+    expect(action, "BACK")
     expect("Guide", "DPAD_UP")
     expect("TV shows", "DPAD_LEFT")
-    expect("View playlists", "DPAD_CENTER")
+    expect(action, "DPAD_CENTER")
     expect("TV shows", "BACK")
     expect("Live TV", "BACK")
 finally:
