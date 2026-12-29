@@ -1,6 +1,6 @@
 # Relay Android TV
 
-## M1–M3 complete · M4 TV parity build ready for review
+## M1–M4 complete · waiting for M5 approval
 
 Isolated android-tv worktree from GitHub main c0c32c1 (3.1.1). Leave the separate 3.2 beta checkout and its local edits untouched. Recheck desktop changes before signing off parity.
 
@@ -17,16 +17,16 @@ One Kotlin app module, Gradle wrapper, minSdk 24. Compose for TV with lazy lists
 
 2. Completed TV foundation. See README.md, app/build.gradle.kts, MainActivity.kt, app/src/main/res and smoke.py.
 3. Completed live MVP. Playlist.kt parses network lists, Catalog.kt encrypts SQLite rows, Library.kt handles entry and paging, Playback.kt runs one foreground Media3 player.
-4. Core library, guide and playback flows implemented. Review outstanding desktop differences in README.md before calling parity complete.
+4. Completed the TV implementation of library, guide, playback, recording and offline features. README.md documents platform differences.
 5. Test API 24 and modern TV, ARMv7 and ARM64 where available. Measure large catalog performance against the desktop 300k case, memory, lifecycle, interruptions and remote use at 720p through 4K.
 6. Run Android and desktop regression checks, review changes, document builds and sideloading. Add path-filtered CI and separate TV tags. Verify universal APK and signing when available. Gate publication on explicit approval.
 
 ## M4 results and next action
 
-- Debug 0.3.0 (3), local.relay.iptv.tv. Gradle wrapper 9.3.1, AGP 9.1.1, JDK 21, SDK 37, Media3 1.9.3. Universal app/build/outputs/apk/debug/app-debug.apk verified with apksigner. API 24 minimum, ARMv7 and ARM64 included.
-- Catalog.kt migrates 0.2, stores encrypted source and stream details, indexes titles, manages refresh, guide and personal state. Metadata.kt and Xml.kt parse VOD, episodes, XMLTV and XSPF. Browser.kt, Screens.kt and Library.kt handle remote flows. Playback.kt, Downloads.kt, Extras.kt and Multiview.kt handle player options, offline MP4, integrations, reminders and concurrent video.
-- Build, 9 JVM tests, desktop parser regression and diff checks passed. Lint 0 errors, 22 warnings, including dependencies, resource densities, TV orientation, PiP and storage guidance. Deprecated notification and external subtitle APIs remain. Desktop files unchanged.
-- API 36 ARM64 emulator and synthetic fixtures. Verified 0.2 upgrade, second playlist, XSPF, XMLTV now/upcoming, search, episode ordering, favorites and watchlist retained after refresh, MP4 offline playback and Resume action, failed refresh rollback, two video tiles and 18 remote focus checks during M4. Final build rechecked search, launch and signature.
-- No real credentials used. Settings cold-restart retest blocked by automatic approval usage limit. No physical/API 24 test, real TMDB login, reminder delivery, audible audio verification, PiP, four-tile test or external file picker check.
-- Ponytail review tightened refresh protection for offline copies and header reuse. Unslop screen review caught misleading programme result labels. No repository-wide audit. Deliberate limits include on-demand metadata, foreground MP4 and provider DVR only. README.md lists remaining gaps including recordings, advanced catalog controls and Apple integrations.
-- Stop here. Review M4 differences with the user before M5. No release signing, publication or merge.
+- Debug 0.4.0 (4), local.relay.iptv.tv. Verified the universal APK signature with apksigner for API 24. Manifest minimum 24, target 37. Includes ARMv7 and ARM64. Desktop sources and workflows unchanged.
+- Added custom groups, filters, previews, logos, profile transfer, metadata details, guide refresh and playback controls. WorkManager handles background downloads and scheduled recordings. Added local HLS timeshift, instant and series recordings, resumable direct downloads and compatible MP4 remuxing.
+- Debug build, 13 JVM tests and desktop parser tests passed. Lint reported 0 errors and 36 warnings. Focused review covered resume validators, stream handling, offline copies during refresh and remote focus.
+- API 36 ARM64 emulator with synthetic media. Upgraded 0.3 in place, retained the library, tested group membership, year filter, settings after restart and DVR cache creation. Verified offline recording playback, two series jobs including a future programme, HTTP 206 resume with matching file hash and full decode of converted HLS video and audio. All 18 populated remote checks passed.
+- Earlier M4 checks covered 0.2 migration, multiple playlists, XSPF, XMLTV, search, episode order, personal state after refresh, failed refresh rollback, offline MP4 playback and two video tiles.
+- TV differences include manual profile transfer, system audio and subtitle tracks, compatible clear HLS capture and external players for some protocols. No iCloud sync, Apple transcription or general transcoder. Android can delay scheduled work. No physical TV or API 24 runtime test yet. Real providers, external handlers, document pickers, long DVR windows, reminder delivery, audible output, PiP and four tiles remain unverified.
+- Stop for approval. M5 starts device compatibility and performance testing. No release signing, publication or merge.

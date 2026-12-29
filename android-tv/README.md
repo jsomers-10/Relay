@@ -1,31 +1,42 @@
 # Relay for Android TV
 
-Version 0.3.0 is a TV-only debug preview. Install over 0.2.0 with the same key. First launch migrates the original catalog in a transaction. The older version did not retain the import address, so use Replace once to reconnect its refresh source. Do not downgrade the database.
+Version 0.4.0 is a TV-only debug build. Install over 0.2.0 or 0.3.0 with the same signing key. First launch migrates the existing catalog. Do not downgrade the database. Refresh existing playlists to populate additional filters. A 0.2.0 source needs Replace once because that version did not retain its source address.
 
-## Remote controls
+## Watch and organize
 
-- Pick Live TV, Movies, TV shows or Guide. Choose a row with OK for details, favorites, watchlist, hiding and playback. Right plays immediately. Groups filters the current list. Search includes upcoming programme titles. My library spans playlists.
-- In fullscreen, OK toggles playback or retries. Up and Down switch live channels. Left or Right opens live options. In a movie or episode Left and Right seek ten seconds and Up or Down opens options. Back returns to the list.
-- To use multiview, open live channel details and choose Add to multiview. Repeat for two to four channels in the same browser session. Choose Watch, move focus and press OK for audio. Each tile uses a connection and a decoder.
-- Settings controls resume, autoplay, captions, statistics, history and accent color. Playback options include track selection, aspect, SRT/WebVTT and picture in picture where supported.
+- Choose Live TV, Movies, TV shows or Guide. OK opens details and Right plays. Use Search for titles, groups and programmes across playlists. My library holds favorites, watchlist, recent, continue, downloads and hidden titles.
+- Open Groups to filter by provider category, year, genre, language, minimum rating or resolution. Select values and Apply filters. Filters depend on playlist metadata. Use Manage groups in details to create a personal group, toggle membership or reorder a title while inside its group. Removing a group leaves the playlist intact.
+- OK toggles playback or retries. Up and Down switch live channels. Left or Right opens live options. Movies and episodes use Left and Right to seek ten seconds and Up or Down for options. Back returns to the list. Playback options include audio, subtitles, SRT/WebVTT, speed, sleep timer, aspect, statistics and picture in picture where supported.
+- Add two to four live channels to multiview in the same browser session. Choose Watch, move focus and press OK for audio. Each tile uses a connection and decoder. Enable muted previews in Settings only when the provider permits additional connections.
 
-## Sources and privacy
+## Playlists and guide
 
-Use View playlists on first launch. After import, use Playlists to add, rename, browse, refresh, replace or remove a source. Use M3U, M3U8, network XSPF, Xtream Codes or a direct HTTP(S) URL. The TV document picker can open local M3U and XSPF with absolute network stream links. Gzip is detected automatically. Direct streams are saved before playback verification.
+Use View playlists on first launch. Playlists manages multiple sources, replacement, refresh, renaming and removal. Import HTTP(S) M3U, M3U8, XSPF, Xtream Codes or a direct stream. Local documents need a TV picker and absolute network stream links. Gzip is recognized automatically. Direct streams are saved before playback validation.
 
-Use only authorized providers. HTTP is opt-in and exposes traffic including credentials. Use HTTPS where possible. Source addresses, stream URLs, request headers and TMDB credentials are encrypted using an Android Keystore protection key. Searchable labels, schedule and personal flags are in private SQLite storage. Offline media is app-private and unencrypted. Avoid including credentials in labels or sharing source entry screenshots.
+Media3 handles HLS, DASH, RTSP and UDP subject to device and transport compatibility. Enable insecure streams only for trusted sources. HTTP can expose credentials. For RTMP, RTMPS, RTP, RTSPS and SRT, details offers a confirmed handoff to a compatible external player. The recipient gets the full address including any credentials. These protocols require an installed handler.
 
-Choose a playlist and Load guide. Leave the field empty for the first declared guide or an Xtream endpoint, or enter an XMLTV URL. Matching uses tvg-id. Refresh manually. Expand upcoming programmes to request reminders. They require notifications, use approximate alarms and do not survive reboot.
+Choose a playlist and Load guide. Leave the field empty for the first declared XMLTV guide or Xtream endpoint, or enter an override. Matching uses tvg-id. Optional 12-hour refresh uses Android background work. Expand upcoming programmes for approximate reminder alarms. Notifications need permission, and alarms do not survive reboot.
 
-Channel information uses the shared desktop IPTV-org directory by station ID. Settings accepts an optional TMDB read token or v3 key. Explicit lookups send the selected title to TMDB. Artwork requests contact the image host. This product uses the TMDB API but is not endorsed or certified by TMDB.
+## Time-shifting and recording
 
-## Parity limits
+Use only sources you have permission to record. In Settings select a local HLS window from 5 to 120 minutes or Off. Playback options offer rewind and Go live for seekable streams. The local window uses app cache and is discarded on exit. Unsupported formats fall back to ordinary playback when detected before buffering.
 
-- MP4 downloads need a direct .mp4 URL, known length and free space. Keep details open until complete. Downloaded titles play locally and appear in My library. Refresh preserves exact URL matches and stops if offline copies would become orphaned. Remove copies before removing a source.
-- Use provider-supported rewind and Go live. Local rolling DVR, scheduled/series recording, FFmpeg conversion, resumable background transfers and protocol bridges for non-HTTP streams are outstanding. Use desktop Relay for those jobs pending a tested TV storage and background execution design.
-- Use device audio processing and supplied subtitle tracks in place of Apple spatial audio and transcription. iCloud sync is unavailable. Settings and viewing state stay local.
-- TV shows are ordered by show, season and episode. Full desktop filters, custom ordered groups, folder logo overrides, automatic directory matching, extended TMDB credits/trailers and cross-device transfers remain open. Use provider group and logo metadata or edit the source on desktop.
-- API 24, physical TVs, third-party accounts, notification delivery, PiP, document picking and device decoder limits need further testing.
+Record now from live details or playback uses an additional connection and runs for up to two hours. In a guide entry choose Record programme or Record series. Series rules match the same source, channel ID and exact title, including reruns. Loading new guide data schedules further matches. Home → Recordings lists rules, pending jobs, saved files and errors. Stop, cancel, play, export MP4 or confirm deletion there. Cancel pending recordings before removing their provider. Jobs retain encrypted source snapshots.
+
+Android can delay or interrupt jobs due to power policy, foreground service limits, network loss, app force-stop or storage pressure. Keep the TV awake. Capture supports clear combined MPEG-TS HLS segments or direct HTTP MPEG-TS. Rolling local buffering requires compatible HLS. Encrypted, separate-audio, byte-range and fragmented MP4 HLS are outside the capture path. Recording starts from the available feed, not a reconstructed earlier programme.
+
+## Downloads and transfers
+
+- Direct MP4 background downloads require a known length. Pause and resume uses a strong ETag and matching HTTP range. Otherwise transfer restarts safely. Completed HLS VOD with compatible MPEG-TS segments can be remuxed to MP4. This uses extra temporary disk space and restarts after cancellation. Android MediaExtractor and MediaMuxer copy compatible tracks without FFmpeg transcoding.
+- Offline media is app-private and unencrypted. Refresh preserves exact URL matches and stops if it would orphan offline titles. Remove copies or partial downloads before removing the source.
+- Settings exports a JSON profile through the Android document picker. It includes viewing history, preferences, personal groups and saved flags, excluding source addresses, stream headers, keys, recordings and videos. On another Relay TV installation import playlists with matching names first, then merge the profile. Protect this personal file. The format is for TV-to-TV transfer. iCloud continuous sync and macOS profile interchange are unavailable.
+- Android Keystore protects encrypted source and stream details, HTTP headers and TMDB credentials. Searchable labels, guide and personal flags are private SQLite data. Avoid placing secrets in playlist names and keep provider-entry screenshots private.
+
+## Artwork and platform differences
+
+The bundled IPTV-org directory matches IDs or a unique exact name locally. Choose a channel logo or set a folder containing files named by title or channel ID. Explicit remote artwork lookups contact the image host. Settings accepts an optional TMDB read token or v3 key. A lookup sends the title and requests an overview, rating, cast, poster and trailer when available. This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+Use system audio processing and supplied captions in place of Apple spatial audio and transcription. Android uses its own players, storage, background scheduling and signed app updates. The desktop remains available for FFmpeg-only formats, unrestricted local DVR layouts and Apple services. Device tests and unverified integrations are tracked in PROGRESS.md.
 
 ## Build on macOS
 

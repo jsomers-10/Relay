@@ -18,13 +18,23 @@ class Channel(
     val hls: Boolean = false,
     val info: Info = Info(),
     val id: Long = 0,
-    val resume: Long = 0
+    val resume: Long = 0,
+    val transport: String = ""
 ) {
     fun headersFor(target: HttpUrl): Map<String, String> {
         if (url.isHttps && !target.isHttps) throw IOException("Insecure stream redirect")
         return if (target.host == url.host && target.port == url.port && target.scheme == url.scheme)
             headers else emptyMap()
     }
+}
+
+fun transport(input: String): String {
+    val scheme=input.substringBefore(':').lowercase()
+    if (scheme !in setOf("rtsp","udp","rtmp","rtmps","rtp","srt","rtsps")) return ""
+    val uri=try { java.net.URI(input) } catch (_: java.net.URISyntaxException) { throw ImportError("Invalid stream address.") }
+    if (uri.host.isNullOrBlank() || uri.port>65535 || uri.port==0 ||
+        (scheme in setOf("udp","rtp","srt") && uri.port<1)) throw ImportError("Invalid stream host or port.")
+    return input
 }
 
 fun address(input: String): HttpUrl {
@@ -118,14 +128,15 @@ fun parsePlaylist(source: BufferedSource, base: HttpUrl, guide: (HttpUrl) -> Uni
                     ("://" !in path && (!extended && title.isEmpty() || path.contains(' ') && title.isEmpty())))
                     throw ImportError("Expected an M3U playlist or HLS manifest.")
                 pending = false
-                val url = base.resolve(path) ?: throw ImportError("Unsupported stream address.")
+                val special = transport(path)
+                val url = if(special.isNotEmpty()) base else base.resolve(path) ?: throw ImportError("Unsupported stream address.")
                 if (url.username.isNotEmpty() || url.password.isNotEmpty()) throw ImportError("Invalid stream login.")
                 if ('|' in line) line.substringAfter('|').split('&').forEach {
                     headers.header(URLDecoder.decode(it, "UTF-8"))
                 }
                 count++
                 add(Channel(title.ifBlank { "Channel $count" }.take(160), group.take(100), url, headers,
-                    info = classify(title, group, url.encodedPath, attrs, duration)))
+                    info = classify(title, group, url.encodedPath, attrs, duration), transport=special))
                 attrs = emptyMap()
                 duration = 0.0
                 title = ""

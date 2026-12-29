@@ -67,12 +67,8 @@ fun Browser(catalog: Catalog, initial: Shelf, exit: () -> Unit, playlists: () ->
             }
             return
         }
-        "Groups" -> {
-            var groups by remember { mutableStateOf(listOf<String>()) }
-            LaunchedEffect(Unit) { groups = catalog.groups(shelf.source) }
-            Choices("Groups",listOf("All groups")+groups,::back) {
-                select(shelf.copy(group=groups.getOrNull(it-1).orEmpty()))
-            }
+        "Groups","Organize" -> {
+            Groups(catalog,shelf,if(mode=="Organize") chosen else null,::back,::select)
             return
         }
         "Library" -> {
@@ -81,16 +77,16 @@ fun Browser(catalog: Catalog, initial: Shelf, exit: () -> Unit, playlists: () ->
         }
         "Play" -> {
             val total = remember { page?.count ?: 0 }
-            if (total > 0) Playback(catalog,shelf,position,total,{ position=it }) {
+            if (total > 0) Playback(catalog,shelf,position,total,{ position=it }, {
                 mode = "List"
                 revision++
-            } else mode = "List"
+            }) else mode = "List"
             return
         }
         "Multiview" -> { Multiview(catalog,tiles,::back); return }
         "Details" -> {
             val item = chosen ?: return
-            Details(catalog,item,shelf.collection=="Hidden",tiles,{ mode="Multiview" },::back,{ mode="Play" },
+            Details(catalog,item,shelf.collection=="Hidden",{mode="Organize"},tiles,{ mode="Multiview" },::back,{ mode="Play" },
                 { select(Shelf(kind="series",source=item.source,show=item.show)) }) { field ->
                 scope.launch {
                     try {
@@ -162,7 +158,7 @@ fun Browser(catalog: Catalog, initial: Shelf, exit: () -> Unit, playlists: () ->
 }
 
 @Composable
-private fun Details(catalog: Catalog,item: Item,hidden: Boolean,tiles: MutableList<Item>,watch: () -> Unit,back: () -> Unit,play: () -> Unit,episodes: () -> Unit,toggle: (String)->Unit) {
+private fun Details(catalog: Catalog,item: Item,hidden: Boolean,organize: ()->Unit,tiles: MutableList<Item>,watch: () -> Unit,back: () -> Unit,play: () -> Unit,episodes: () -> Unit,toggle: (String)->Unit) {
     var schedule by remember { mutableStateOf(emptyList<Programme>()) }
     var channel by remember { mutableStateOf<Channel?>(null) }
     var description by remember { mutableStateOf("") }
@@ -185,6 +181,10 @@ private fun Details(catalog: Catalog,item: Item,hidden: Boolean,tiles: MutableLi
             Action(if(hidden) "Unhide" else "Hide") { toggle("hidden") }
         }
         if(item.kind=="live") {
+            if (catalog.settings.getBoolean("preview",false)) {
+                Box(Modifier.width(288.dp).aspectRatio(16f/9)) { Tile(catalog,item,false,preview=true) }
+            }
+            if(channel?.transport.isNullOrEmpty()) RecordActions(catalog,item)
             val pinned = tiles.any { it.id==item.id }
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 if (pinned || tiles.size<4) Action(if(pinned) "Remove from multiview" else "Add to multiview") {
@@ -195,7 +195,20 @@ private fun Details(catalog: Catalog,item: Item,hidden: Boolean,tiles: MutableLi
             }
             if(tiles.isNotEmpty()) Text("Each tile uses one connection. Check your provider’s limit.",color=accent)
         }
+        Action("Manage groups",click=organize)
         if(description.isNotBlank()) Text(description,color=ink,fontSize=17.sp,lineHeight=23.sp)
+        val transport=channel?.transport.orEmpty()
+        if (transport.isNotEmpty() && transport.substringBefore(':').lowercase() !in setOf("rtsp","udp")) {
+            var consent by remember { mutableStateOf(false) }
+            Action(if(consent) "Share stream URL with chosen player" else "Use external TV player") {
+                if(!consent) consent=true else try {
+                    val intent=android.content.Intent(android.content.Intent.ACTION_VIEW)
+                        .setDataAndType(android.net.Uri.parse(transport),"video/*")
+                    catalog.context.startActivity(android.content.Intent.createChooser(intent,"Choose a trusted player")
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch(_: android.content.ActivityNotFoundException) { description="No compatible player installed." }
+            }
+        }
         channel?.let { Download(catalog,item,it); Artwork(catalog,item,it.info.logo) }
         if(item.kind=="live" && schedule.isEmpty()) Text("No schedule. Load XMLTV under Playlists.",color=ink)
         schedule.forEach { program ->
@@ -203,6 +216,7 @@ private fun Details(catalog: Catalog,item: Item,hidden: Boolean,tiles: MutableLi
             Action(time.format(Date(program.start))+"    "+program.title,Modifier.fillMaxWidth()) { expanded = !expanded }
             if(expanded) {
                 Text(program.summary.ifBlank { "No description available." },color=ink)
+                RecordActions(catalog,item,program)
                 if(program.start>System.currentTimeMillis()) Remind(catalog.context,item,program)
             }
         }

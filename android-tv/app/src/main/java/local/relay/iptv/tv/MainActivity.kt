@@ -91,6 +91,7 @@ private fun Relay() {
             Providers(catalog,::home,{ source = it; screen = "Import" }) { open(Shelf(source=it,kind="")) }
             return
         }
+        "Recordings" -> { Recordings(catalog,::home); return }
         "Settings" -> { Settings(catalog,::home); return }
         "Browse" -> { Browser(catalog,shelf,::home) { screen = "Playlists" }; return }
     }
@@ -165,6 +166,7 @@ private fun Relay() {
                 Action("Playlists") { screen = "Playlists" }
             }
             Action("Settings") { screen = "Settings" }
+            Action("Recordings") { screen = "Recordings" }
             }
         }
     }

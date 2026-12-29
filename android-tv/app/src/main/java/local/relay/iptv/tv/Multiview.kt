@@ -51,7 +51,7 @@ fun Multiview(catalog: Catalog, tiles: List<Item>, back: () -> Unit) {
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-private fun Tile(catalog: Catalog,item: Item,audible: Boolean) {
+fun Tile(catalog: Catalog,item: Item,audible: Boolean,preview: Boolean=false) {
     val context = LocalContext.current
     var player by remember { mutableStateOf<ExoPlayer?>(null) }
     var failed by remember { mutableStateOf(false) }
@@ -82,6 +82,6 @@ private fun Tile(catalog: Catalog,item: Item,audible: Boolean) {
                 modifier=Modifier.fillMaxSize())
         }
     }
-    val prefix = if(failed) "Unavailable · " else if(audible) "Audio · " else "OK for audio · "
+    val prefix = if(failed) "Unavailable · " else if(audible) "Audio · " else if(preview) "Preview · " else "OK for audio · "
     Text(prefix+item.name,color=ink,modifier=Modifier.background(background).padding(8.dp),maxLines=1)
 }

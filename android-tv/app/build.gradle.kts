@@ -11,13 +11,16 @@ android {
         applicationId = "local.relay.iptv.tv"
         minSdk = 24
         targetSdk = 37
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
     }
     buildFeatures { compose = true }
 }
 
 dependencies {
+    implementation("androidx.work:work-runtime:2.10.5")
+    implementation("androidx.media3:media3-exoplayer-rtsp:1.9.3")
+    implementation("androidx.media3:media3-exoplayer-dash:1.9.3")
     implementation("androidx.media3:media3-exoplayer-hls:1.9.3")
     implementation("androidx.media3:media3-ui:1.9.3")
     implementation("androidx.media3:media3-datasource-okhttp:1.9.3")

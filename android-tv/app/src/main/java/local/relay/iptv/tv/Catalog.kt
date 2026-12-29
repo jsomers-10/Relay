@@ -28,6 +28,7 @@ val http = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS)
     .readTimeout(15, TimeUnit.SECONDS).followSslRedirects(false).build()
 
 fun streamClient(channel: Channel): OkHttpClient {
+    if (channel.transport.isNotEmpty()) throw ImportError("This operation requires HTTP video.")
     return http.newBuilder().addNetworkInterceptor { chain ->
         val request=chain.request().newBuilder()
         channel.headersFor(chain.request().url).forEach { (name,value) -> request.header(name,value) }
@@ -58,7 +59,7 @@ private fun decrypt(key: SecretKey, data: ByteArray): ByteArray {
 }
 
 data class Shelf(val kind: String = "live", val source: Long = 0, val group: String = "",
-    val query: String = "", val collection: String = "", val show: String = "")
+    val query: String = "", val collection: String = "", val show: String = "", val folder: Long = 0, val filters: Map<String,String> = emptyMap())
 data class Item(val id: Long, val name: String, val group: String, val kind: String, val show: String,
     val season: Int, val episode: Int, val favorite: Boolean, val saved: Boolean, val resume: Long,
     val source: Long, val station: String, val now: String)
@@ -83,10 +84,10 @@ private fun JSONObject.channel(id: Long, resume: Long): Channel {
         optInt("season"),optInt("episode"),optString("description"),optString("logo"))
         else classify(title,group,url.encodedPath,emptyMap(),0.0)
     return Channel(title, group, url, headers.keys().asSequence().associateWith { headers.getString(it) },
-        getBoolean("hls"),info,id,resume)
+        getBoolean("hls"),info,id,resume,optString("transport"))
 }
 
-private inline fun <T> SQLiteDatabase.atomic(block: () -> T): T {
+internal inline fun <T> SQLiteDatabase.atomic(block: () -> T): T {
     beginTransaction()
     try { return block().also { setTransactionSuccessful() } } finally { endTransaction() }
 }
@@ -94,7 +95,7 @@ private inline fun <T> SQLiteDatabase.atomic(block: () -> T): T {
 class Catalog(val context: Context) {
     val settings = context.getSharedPreferences("preferences",Context.MODE_PRIVATE)
     private val path = context.noBackupFilesDir.resolve("channels.db")
-    private suspend fun <T> read(block: (SQLiteDatabase) -> T) = withContext(Dispatchers.IO) {
+    internal suspend fun <T> read(block: (SQLiteDatabase) -> T) = withContext(Dispatchers.IO) {
         SQLiteDatabase.openOrCreateDatabase(path,null).use(block)
     }
 
@@ -121,14 +122,26 @@ class Catalog(val context: Context) {
             }
             db.version = 1
         }
+        if (db.version == 1) db.atomic {
+            db.execSQL("CREATE TABLE jobs(id INTEGER PRIMARY KEY AUTOINCREMENT,src INTEGER,station TEXT,title TEXT,start INTEGER,stop INTEGER,data BLOB,state TEXT,rule INTEGER,UNIQUE(src,station,title,start))")
+            db.execSQL("CREATE TABLE rules(id INTEGER PRIMARY KEY AUTOINCREMENT,src INTEGER,station TEXT,title TEXT,UNIQUE(src,station,title))")
+            db.execSQL("CREATE TABLE personal(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT UNIQUE)")
+            db.execSQL("CREATE TABLE members(folder INTEGER,src INTEGER,name TEXT,station TEXT,rank INTEGER,PRIMARY KEY(folder,src,name,station))")
+            db.execSQL("ALTER TABLE media ADD COLUMN year INTEGER DEFAULT 0")
+            db.execSQL("ALTER TABLE media ADD COLUMN genre TEXT DEFAULT ''")
+            db.execSQL("ALTER TABLE media ADD COLUMN language TEXT DEFAULT ''")
+            db.execSQL("ALTER TABLE media ADD COLUMN rating REAL DEFAULT 0")
+            db.execSQL("ALTER TABLE media ADD COLUMN quality TEXT DEFAULT ''")
+            db.version = 2
+        }
         db.compileStatement("SELECT count(*) FROM media").use { it.simpleQueryForLong().toInt() }
     }
 
-    private val insertSql = "INSERT INTO media(src,name,category,kind,station,series,season,episode,search,data) VALUES(?,?,?,?,?,?,?,?,?,?)"
+    private val insertSql = "INSERT INTO media(src,name,category,kind,station,series,season,episode,search,data,year,genre,language,rating,quality) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
     private fun insert(stmt: android.database.sqlite.SQLiteStatement, source: Long, key: SecretKey, channel: Channel): Long {
         val info = channel.info
         val row = JSONObject().put("name",channel.name).put("group",channel.group)
-            .put("url",channel.url.toString()).put("hls",channel.hls).put("headers",JSONObject(channel.headers))
+            .put("transport",channel.transport).put("url",channel.url.toString()).put("hls",channel.hls).put("headers",JSONObject(channel.headers))
             .put("kind",info.kind).put("station",info.station).put("show",info.show)
             .put("season",info.season).put("episode",info.number).put("description",info.description).put("logo",info.logo)
         stmt.bindLong(1,source)
@@ -138,6 +151,11 @@ class Catalog(val context: Context) {
         stmt.bindLong(8,info.number.toLong())
         stmt.bindString(9,labels.joinToString(" ").lowercase())
         stmt.bindBlob(10,encode(key,row))
+        stmt.bindLong(11,info.year.toLong())
+        stmt.bindString(12,info.genre)
+        stmt.bindString(13,info.language)
+        stmt.bindDouble(14,info.rating)
+        stmt.bindString(15,info.quality)
         return stmt.executeInsert()
     }
 
@@ -147,8 +165,8 @@ class Catalog(val context: Context) {
         }
     }
     private fun offlineIds(db: SQLiteDatabase,id: Long): Set<Long> {
-        val files = context.noBackupFilesDir.list().orEmpty().filter { it.endsWith(".mp4") }
-            .mapNotNull { it.removePrefix("video-").removeSuffix(".mp4").toLongOrNull() }
+        val files = context.noBackupFilesDir.list().orEmpty().filter { it.endsWith(".mp4") || it.endsWith(".mp4.part") }
+            .mapNotNull { it.removePrefix("video-").removeSuffix(".part").removeSuffix(".mp4").toLongOrNull() }
         if(files.isEmpty()) return emptySet()
         return db.rawQuery("SELECT id FROM media WHERE src=? AND id IN ("+files.joinToString()+")",arrayOf(id.toString())).use {
             buildSet { while(it.moveToNext()) add(it.getLong(0)) }
@@ -159,6 +177,8 @@ class Catalog(val context: Context) {
             if (offlineIds(db,id).isNotEmpty()) throw ImportError("Remove this playlist’s offline copies first.")
             db.delete("guide","src=?",arrayOf(id.toString()))
             db.delete("media","src=?",arrayOf(id.toString()))
+            db.delete("members","src=?",arrayOf(id.toString()))
+            db.delete("rules","src=?",arrayOf(id.toString()))
             db.delete("sources","id=?",arrayOf(id.toString()))
         }
     }
@@ -180,19 +200,25 @@ class Catalog(val context: Context) {
         if (shelf.source > 0) match("src=?",shelf.source.toString())
         match("category=?",shelf.group)
         match("series=?",shelf.show)
+        shelf.filters.forEach { (key,value) ->
+            require(key in filterFields)
+            match(if(key=="rating") "rating>=?" else "$key=?",value)
+        }
+        val member = "SELECT rank FROM members t WHERE t.folder=${shelf.folder} AND t.src=m.src AND t.name=m.name AND t.station=m.station"
+        if(shelf.folder>0) conditions.add("EXISTS ($member)")
         if (shelf.query.isNotBlank()) {
             val search = shelf.query.trim().lowercase()
             conditions.add("(instr(search,?)>0 OR EXISTS (SELECT 1 FROM guide g WHERE g.src=m.src AND g.station=m.station AND g.stop>$now AND instr(lower(g.title),?)>0))")
             args.add(search); args.add(search)
         }
-        val order = when (shelf.collection) {
+        val order = if(shelf.folder>0) "($member),id" else when (shelf.collection) {
             "Favorites" -> { conditions.add("fav=1"); "id" }
             "Watchlist" -> { conditions.add("saved=1"); "id DESC" }
             "Recent" -> { conditions.add("seen>0"); "seen DESC" }
             "Continue" -> { conditions.add("resume>0"); "seen DESC" }
             "Downloads" -> {
-                val ids = context.noBackupFilesDir.list().orEmpty().filter { it.endsWith(".mp4") }
-                    .mapNotNull { it.removePrefix("video-").removeSuffix(".mp4").toLongOrNull() }
+                val ids = context.noBackupFilesDir.list().orEmpty().filter { it.endsWith(".mp4") || it.endsWith(".mp4.part") }
+                    .mapNotNull { it.removePrefix("video-").removeSuffix(".part").removeSuffix(".mp4").toLongOrNull() }
                 conditions.add("id IN ("+ids.ifEmpty { listOf(-1L) }.joinToString()+")")
                 "id"
             }
@@ -283,9 +309,14 @@ class Catalog(val context: Context) {
                 db.delete("guide","src=?",arrayOf(source.toString()))
                 JSONObject()
             }
-            val link = if (input.startsWith("content://")) null else address(input)
+            val special=if(type==Source.Direct) transport(input) else ""
+            val link = when {
+                input.startsWith("content://") -> null
+                special.isNotEmpty() -> address("https://stream.invalid/")
+                else -> address(input)
+            }
             if (link != null && !link.isHttps && !allowHttp) throw ImportError("Enable HTTP only for trusted providers.")
-            if (id == 0L) db.execSQL("UPDATE sources SET name=? WHERE id=?",arrayOf<Any>((link?.host ?: "Local playlist")+" · "+source,source))
+            if (id == 0L) db.execSQL("UPDATE sources SET name=? WHERE id=?",arrayOf<Any>((special.substringBefore(':').uppercase().ifEmpty { link?.host ?: "Local playlist" })+" · "+source,source))
             config.put("url",input).put("http",allowHttp).put("type",type.name)
             if (type == Source.Xtream) config.put("guide",link!!.newBuilder()
                 .encodedPath(link.encodedPath.removeSuffix("get.php")+"xmltv.php")
@@ -297,8 +328,8 @@ class Catalog(val context: Context) {
             db.compileStatement(insertSql).use { stmt ->
                 fun save(channel: Channel) {
                     job.ensureActive()
-                    if (!channel.url.isHttps && !allowHttp) throw ImportError("This list contains HTTP streams. Enable HTTP only for trusted providers.")
-                    if (channel.url.host == "local.invalid") throw ImportError("Local playlists require absolute network addresses.")
+                    if ((!channel.url.isHttps || channel.transport.isNotEmpty()) && !allowHttp) throw ImportError("This list contains HTTP streams. Enable HTTP only for trusted providers.")
+                    if (channel.url.host == "local.invalid" && channel.transport.isEmpty()) throw ImportError("Local playlists require absolute network addresses.")
                     val row = insert(stmt,source,key,channel)
                     // Keep the offline file attached only to an exact stream URL match.
                     copies[channel.url]?.removeFirstOrNull()?.let { old ->
@@ -316,7 +347,7 @@ class Catalog(val context: Context) {
                             ?: throw ImportError("Select the file again.")
                         stream.source().buffer().unpacked().use { parse(it,address("https://local.invalid/")) }
                     }
-                    type == Source.Direct -> save(Channel("Direct stream","",link,info=classify("Direct stream","",link.encodedPath,emptyMap(),0.0)))
+                    type == Source.Direct -> save(Channel("Direct stream","",link,info=classify("Direct stream","",link.encodedPath,emptyMap(),0.0),transport=special))
                     else -> fetch(link,allowHttp,::parse)
                 }
             }
@@ -366,7 +397,14 @@ class Catalog(val context: Context) {
             db.execSQL("UPDATE sources SET config=? WHERE id=?",arrayOf(encode(db.key(),config),id))
             job.ensureActive()
             count
-        } }
+        } }.also { scheduleSeries(id) }
+    }
+
+    suspend fun recordingChannel(id: Long) = read { db ->
+        db.rawQuery("SELECT data FROM jobs WHERE id=?",arrayOf(id.toString())).use {
+            check(it.moveToFirst())
+            decode(db.key(),it.getBlob(0)).channel(0,0)
+        }
     }
 
     suspend fun credential(): String = read { db ->

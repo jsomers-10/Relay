@@ -74,7 +74,7 @@ fun Providers(catalog: Catalog, back: () -> Unit, add: (Long) -> Unit, browse: (
                 if (provider.refreshable) Action("Refresh") { run { catalog.refresh(provider.id); "Playlist updated" } }
                 Action("Replace") { if (!busy) add(provider.id) }
                 Action(if (confirm) "Confirm removal" else "Remove") {
-                    if (confirm) run { catalog.remove(provider.id); "Playlist removed" } else confirm = true
+                    if (confirm) run { catalog.remove(provider.id); catalog.automaticGuide(provider.id,false); "Playlist removed" } else confirm = true
                 }
             }
             Text(if (busy) "Updating…" else message.ifBlank { "Leave blank to load the guide supplied by your provider." },color=accent,fontSize=16.sp)
@@ -87,6 +87,11 @@ fun Providers(catalog: Catalog, back: () -> Unit, add: (Long) -> Unit, browse: (
                     if (name.isBlank() || name.contains("://")) message = "Enter a playlist name."
                     else run { catalog.rename(provider.id,name); value = ""; "Playlist renamed" }
                 }
+            }
+            var automatic by remember { mutableStateOf(catalog.settings.getBoolean("guide-${provider.id}",false)) }
+            Action(if(automatic) "Automatic guide · Every 12 hours" else "Automatic guide · Off") {
+                automatic=!automatic
+                catalog.automaticGuide(provider.id,automatic)
             }
             Text("HTTP is unencrypted. Only load trusted guides.",color=ink)
         }
@@ -103,12 +108,18 @@ fun Settings(catalog: Catalog, back: () -> Unit) {
     Panel("Settings",back) { first ->
         listOf("resume" to "Resume movies and episodes","next" to "Play next episode",
             "captions" to "Prefer subtitles","stats" to "Playback statistics",
-            "history" to "Remember viewing history").forEachIndexed { i,(key,label) ->
-            var enabled by remember { mutableStateOf(prefs.getBoolean(key,key in listOf("resume","history","next"))) }
+            "history" to "Remember viewing history","directory" to "IPTV-org channel matching","preview" to "Muted channel preview · extra connection").forEachIndexed { i,(key,label) ->
+            var enabled by remember { mutableStateOf(prefs.getBoolean(key,key in listOf("resume","history","next","directory"))) }
             Action(label + if (enabled) "   ·   On" else "   ·   Off",if (i==0) first else Modifier) {
                 enabled = !enabled
                 prefs.edit().putBoolean(key,enabled).apply()
             }
+        }
+        var minutes by remember { mutableIntStateOf(prefs.getInt("dvr",0)) }
+        Action("HLS time-shift · "+if(minutes==0) "Off" else "$minutes minutes") {
+            val durations=listOf(0,5,15,30,60,90,120)
+            minutes=durations[(durations.indexOf(minutes)+1)%durations.size]
+            prefs.edit().putInt("dvr",minutes).apply()
         }
         Action("Change accent color") { changeAccent(catalog) }
         Action(if (confirm) "Confirm clear history" else "Clear history") {
@@ -118,6 +129,7 @@ fun Settings(catalog: Catalog, back: () -> Unit) {
                 confirm = false
             }
         }
+        Profile(catalog)
         Text("TMDB · Only explicit lookups send a movie or series title. This product uses the TMDB API but is not endorsed or certified by TMDB.",color=ink)
         Entry("TMDB read token or v3 API key",token,masked=true) { token=it }
         Action(if(token.isBlank()) "Disconnect TMDB" else "Save TMDB credentials") {

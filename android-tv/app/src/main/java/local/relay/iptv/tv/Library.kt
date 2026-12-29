@@ -141,8 +141,8 @@ fun ImportScreen(catalog: Catalog, sourceId: Long, back: () -> Unit, imported: (
                     busy = true
                     scope.launch {
                         try {
-                            val link = if (type == Source.Xtream) xtream(url.trim(), user, password) else address(url)
-                            imported(catalog.import(type, link.toString(), allowHttp, sourceId))
+                            val link = if (type == Source.Xtream) xtream(url.trim(), user, password).toString() else url.trim().removePrefix("vlc://")
+                            imported(catalog.import(type, link, allowHttp, sourceId))
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: ImportError) {
@@ -154,7 +154,7 @@ fun ImportScreen(catalog: Catalog, sourceId: Long, back: () -> Unit, imported: (
                         }
                     }
                 }
-                Action(if (allowHttp) "✓  Allow HTTP" else "Allow HTTP") { allowHttp = !allowHttp }
+                Action(if (allowHttp) "✓  Allow insecure streams" else "Allow insecure streams") { allowHttp = !allowHttp }
                 Action("Cancel", click = back)
             }
             if (type == Source.Playlist) Action("Open local M3U or XSPF") {
